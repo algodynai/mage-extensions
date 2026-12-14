@@ -23,7 +23,9 @@ export class AcpTurn {
   private messageId?: string;
   private text = "";
   private used = 0;
-  private readonly tools = new Map<string, { name: string; args: unknown; finished: boolean; stream: boolean }>();
+  private readonly tools = new Map<string, {
+    name: string; args: unknown; finished: boolean; stream: boolean; started: boolean;
+  }>();
 
   constructor(
     private readonly params: RuntimeRunParams,
@@ -73,19 +75,22 @@ export class AcpTurn {
       const name = update.name || update.title || "tool";
       const args = update.rawInput ?? {};
       const stream = this.shouldStreamTool(name);
-      this.tools.set(id, { name, args, finished: false, stream });
-      if (stream) {
-        this.params.onEvent({ type: "tool_start", toolName: name });
-        this.params.onEvent({ type: "tool_call", id, name, arguments: args });
-      }
+      this.tools.set(id, { name, args, finished: false, stream, started: false });
     }
     const tool = this.tools.get(id);
     if (!tool || tool.finished) return;
     if (update.rawInput !== undefined) tool.args = update.rawInput;
-    if (update.status !== "completed" && update.status !== "failed") return;
+    const { name, args } = tool;
+    const finished = update.status === "completed" || update.status === "failed";
+    const hasArgs = args && typeof args === "object" && !Array.isArray(args) && Object.keys(args).length > 0;
+    if (tool.stream && !tool.started && (finished || hasArgs)) {
+      tool.started = true;
+      this.params.onEvent({ type: "tool_start", toolName: name });
+      this.params.onEvent({ type: "tool_call", id, name, arguments: args });
+    }
+    if (!finished) return;
 
     tool.finished = true;
-    const { name, args } = tool;
     const content = (toolContentSchema.safeParse(update.content).data ?? [])
       .flatMap((block) => textSchema.safeParse(block.content).data?.text ?? []).join("\n");
     const result = { id, name, content, isError: update.status === "failed" };

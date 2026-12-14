@@ -104,11 +104,17 @@ if (method === "session/new" && process.cwd() !== ${JSON.stringify(await realpat
 });
 
 test("streams the answer and returns only the final message while saving the new session", async () => {
-  await fakeOpenCode();
+  await fakeOpenCode(`
+    if (method === "session/new") fs.writeFileSync("config.json", process.env.OPENCODE_CONFIG_CONTENT);
+  `);
   const { runtime, params, events, history, meta } = await setup();
   const onSessionHandle = vi.fn();
   expect(await runtime.run({ ...params, onSessionHandle })).toEqual({ text: "Hello!" });
   expect(onSessionHandle).not.toHaveBeenCalled();
+  expect(JSON.parse(await readFile(join(dir, "config.json"), "utf8"))).toEqual({
+    instructions: [expect.any(String)],
+    permissions: [{ action: "subagent", resource: "*", effect: "deny" }],
+  });
   expect(meta.get("cliSession")).toEqual({ runtime: "opencode", id: "fresh" });
   expect(events).toEqual([
     { type: "text", data: "Checking. " },
@@ -131,12 +137,15 @@ test("streams the answer and returns only the final message while saving the new
   ]);
 });
 
-test("replays the recorded OpenCode read tool call with its completed input and output in history", async () => {
+test("replays the recorded OpenCode read tool call with arguments in the stream and history", async () => {
   const fixture = (await readFile(new URL("./fixtures/opencode-2.4.5.jsonl", import.meta.url), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
   await fakeOpenCode(`
     if (method === "session/prompt") {
       for (const packet of ${JSON.stringify(fixture)}) {
         emit(packet.method ? { ...packet, params: { ...packet.params, sessionId: params.sessionId } } : { ...packet, id });
+        if (packet.params?.update?.status === "in_progress") {
+          update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Waiting for the read." } });
+        }
       }
       return;
     }
@@ -145,16 +154,39 @@ test("replays the recorded OpenCode read tool call with its completed input and 
   expect(await runtime.run(params)).toEqual({ text: "PINEAPPLE" });
   expect(events).toEqual([
     { type: "tool_start", toolName: "read" },
-    { type: "tool_call", id: "tool-1", name: "read", arguments: {} },
+    { type: "tool_call", id: "tool-1", name: "read", arguments: { path: "/example/workspace/sample.txt" } },
+    { type: "thinking", data: "Waiting for the read." },
     { type: "tool_end", toolName: "read", isError: false },
     { type: "tool_result", id: "tool-1", name: "read", isError: false,
       content: "Read file /example/workspace/sample.txt, lines 1-1\n1: The codeword is PINEAPPLE." },
     { type: "text", data: "PINEAPPLE" },
   ]);
-  expect(history.slice(2, 4).map(({ timestamp, ...event }) => event)).toEqual([
+  expect(history.slice(2, 5).map(({ timestamp, ...event }) => event)).toEqual([
+    { type: "assistant_thinking", text: "Waiting for the read." },
     { type: "tool_call", id: "tool-1", name: "read", args: { path: "/example/workspace/sample.txt" } },
     { type: "tool_result", id: "tool-1", name: "read", isError: false,
       content: "Read file /example/workspace/sample.txt, lines 1-1\n1: The codeword is PINEAPPLE." },
+  ]);
+});
+
+test("streams a no-argument tool when it completes", async () => {
+  await fakeOpenCode(`
+    if (method === "session/prompt") {
+      update({ sessionUpdate: "tool_call", toolCallId: "check", name: "check", status: "pending", rawInput: {} });
+      chunk("first", "Checking. ");
+      update({ sessionUpdate: "tool_call_update", toolCallId: "check", status: "completed" });
+      reply({ stopReason: "end_turn" });
+      return;
+    }
+  `);
+  const { runtime, params, events } = await setup();
+  await runtime.run(params);
+  expect(events).toEqual([
+    { type: "text", data: "Checking. " },
+    { type: "tool_start", toolName: "check" },
+    { type: "tool_call", id: "check", name: "check", arguments: {} },
+    { type: "tool_end", toolName: "check", isError: false },
+    { type: "tool_result", id: "check", name: "check", isError: false, content: "" },
   ]);
 });
 
@@ -212,11 +244,13 @@ test("uses the chosen model and the effort options advertised after selecting it
   ]);
 });
 
-test("uses a private prompt file and passes attachments, nudge and the Yoplai MCP endpoint to OpenCode", async () => {
+test("uses a private prompt file and configures direct Yoplai tools for new and resumed sessions", async () => {
   await fakeOpenCode(`
-    if (method === "session/new") {
-      const [path] = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).instructions;
-      fs.writeFileSync("prompt.json", JSON.stringify({
+    if (method === "session/new" || method === "session/resume") {
+      const config = process.env.OPENCODE_CONFIG_CONTENT;
+      const [path] = JSON.parse(config).instructions;
+      fs.writeFileSync(method.split("/")[1] + ".json", JSON.stringify({
+        config, token: process.env.YOPLAI_MCP_TOKEN,
         path, bytes: fs.statSync(path).size, mode: fs.statSync(path).mode & 0o777,
         suffix: fs.readFileSync(path, "utf8").slice(-16),
       }));
@@ -233,21 +267,56 @@ test("uses a private prompt file and passes attachments, nudge and the Yoplai MC
     url: "http://127.0.0.1:1234/mcp", token: "invented-bearer", resolveTool: () => { throw new Error("OpenCode has no bridge call ID"); },
   });
   await runtime.run(params);
-  const prompt = JSON.parse(await readFile(join(dir, "prompt.json"), "utf8"));
-  expect(prompt).toMatchObject({ bytes: 150_016, mode: 0o600, suffix: "Prompt codeword!" });
-  await expect(readFile(prompt.path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  await runtime.run(params);
+  for (const session of ["new", "resume"]) {
+    const prompt = JSON.parse(await readFile(join(dir, session + ".json"), "utf8"));
+    expect(prompt).toMatchObject({ bytes: 150_016, mode: 0o600, suffix: "Prompt codeword!", token: "invented-bearer" });
+    expect(prompt.config).not.toContain("invented-bearer");
+    expect(JSON.parse(prompt.config)).toEqual({
+      instructions: [prompt.path],
+      permissions: [{ action: "subagent", resource: "*", effect: "deny" }],
+      mcp: { servers: { yoplai: {
+        type: "remote", url: "http://127.0.0.1:1234/mcp",
+        headers: { Authorization: "Bearer {env:YOPLAI_MCP_TOKEN}" }, codemode: false,
+      } } },
+    });
+    await expect(readFile(prompt.path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  }
   expect(await requests()).toMatchObject([
     { method: "initialize" },
-    { method: "session/new", params: { mcpServers: [{
-      type: "http", name: "yoplai", url: "http://127.0.0.1:1234/mcp",
-      headers: [{ name: "Authorization", value: "Bearer invented-bearer" }],
-    }] } },
+    { method: "session/new", params: { mcpServers: [] } },
     { method: "session/prompt", params: { prompt: [{ type: "text", text: "  Say hello.\n\n\nAttached files:\n- /workspace/example.txt\n\nReply concisely." }] } },
+    { method: "initialize" },
+    { method: "session/resume", params: { sessionId: "fresh", mcpServers: [] } },
+    { method: "session/prompt" },
   ]);
   expect(history.slice(0, 3)).toMatchObject([
     { type: "user", attachments: [attachment] },
     { type: "system_prompt" },
     { type: "system_context", context: { room: "test" }, rendered: "Test context" },
+  ]);
+});
+
+test("keeps bridge calls in history without duplicating their stream events", async () => {
+  await fakeOpenCode(`
+    if (method === "session/prompt") {
+      update({ sessionUpdate: "tool_call", toolCallId: "delegate", name: "yoplai_subagent", status: "pending", rawInput: {} });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "delegate", status: "in_progress", rawInput: { action: "start", label: "Example" } });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "delegate", status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "Started" } }],
+      });
+      chunk("reply", "Delegated.");
+      reply({ stopReason: "end_turn" });
+      return;
+    }
+  `);
+  const { runtime, params, events, history } = await setup();
+  params.host.mcp = async () => ({ url: "http://127.0.0.1:1234/mcp", token: "invented-bearer", resolveTool: () => undefined });
+  expect(await runtime.run(params)).toEqual({ text: "Delegated." });
+  expect(events).toEqual([{ type: "text", data: "Delegated." }]);
+  expect(history.filter(({ type }) => type === "tool_call" || type === "tool_result").map(({ timestamp, ...event }) => event)).toEqual([
+    { type: "tool_call", id: "delegate", name: "yoplai_subagent", args: { action: "start", label: "Example" } },
+    { type: "tool_result", id: "delegate", name: "yoplai_subagent", content: "Started", isError: false },
   ]);
 });
 
@@ -479,7 +548,7 @@ test("streams thinking beside the reply and reports a failed tool once", async (
   expect(events).toEqual([
     { type: "thinking", data: "Consider." },
     { type: "tool_start", toolName: "Copy a file" },
-    { type: "tool_call", id: "copy", name: "Copy a file", arguments: {} },
+    { type: "tool_call", id: "copy", name: "Copy a file", arguments: { path: "missing.txt" } },
     { type: "tool_end", toolName: "Copy a file", isError: true },
     { type: "tool_result", id: "copy", name: "Copy a file", isError: true, content: "File missing\nCheck path ([REDACTED])" },
     { type: "text", data: "NO_REPLY" },
