@@ -140,7 +140,7 @@ export function createOpenCodeExtension() {
       if (params.nudge) input += `\n\n${params.nudge}`;
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
-      const turn = new AcpTurn(params);
+      const turn = new AcpTurn(params, (name) => !name.startsWith("yoplai_"));
       turn.history({ type: "user", text: params.message, attachments: params.attachments });
       turn.history({ type: "system_prompt", text });
       if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
@@ -168,10 +168,30 @@ export function createOpenCodeExtension() {
         const promptFile = join(temporaryDir, "prompt.txt");
         await writeFile(promptFile, text, { mode: 0o600 });
         abortSignal.throwIfAborted();
+        const openCodeConfig = {
+          instructions: [promptFile],
+          permissions: [{ action: "subagent", resource: "*", effect: "deny" }],
+          ...(mcp ? {
+            mcp: {
+              servers: {
+                yoplai: {
+                  type: "remote",
+                  url: mcp.url,
+                  headers: { Authorization: "Bearer {env:YOPLAI_MCP_TOKEN}" },
+                  codemode: false,
+                },
+              },
+            },
+          } : {}),
+        };
         const client = startAcp(binary, {
           cwd,
           args: ["acp"],
-          env: { ...params.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ instructions: [promptFile] }) },
+          env: {
+            ...params.env,
+            OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeConfig),
+            YOPLAI_MCP_TOKEN: mcp?.token,
+          },
           bearerToken: mcp?.token,
           onNotification: (method, data) => turn.accept(method, data),
           onRequest: (method, data) => method === "session/request_permission" ? respondToPermission(displayName, data, mcp?.token, params.env) : undefined,
@@ -181,10 +201,7 @@ export function createOpenCodeExtension() {
         const initialization = await acp.initialize();
         const initialized = initializeSchema.safeParse(initialization).data;
         abortSignal.throwIfAborted();
-        const sessionParams = { cwd, mcpServers: mcp ? [{
-          type: "http", name: "yoplai", url: mcp.url,
-          headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
-        }] : [] };
+        const sessionParams = { cwd, mcpServers: [] };
         let sessionId = saved?.id;
         let configuration: unknown;
         if (sessionId) {

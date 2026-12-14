@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Expose Yoplai bridge tools directly in OpenCode, disable OpenCode's built-in subagent, and show actual arguments on Durable tool cards (ALG-989).
 - Keep Durable Grok sessions from refreshing prematurely by sizing them from the last model call (ALG-966).
 - Show Slack's built-in icon on MCP server details before the icon cache is populated (ALG-948).
 - Enable `yoplai subagents start --report-back` in Durable Main and private threads on all six local CLI runtimes when the gateway provides conversation context. Turns outside those threads can clear inherited context.
