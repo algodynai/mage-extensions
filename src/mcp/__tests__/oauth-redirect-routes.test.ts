@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { credentials } from "./credentials.js";
@@ -14,7 +15,7 @@ afterEach(async () => {
   await dirs.cleanup();
 });
 
-async function oauthRoutes(exchangeError?: string) {
+async function oauthRoutes(exchangeError?: string, name?: string) {
   vi.doMock("@modelcontextprotocol/sdk/client/auth.js", () => ({
     discoverOAuthServerInfo: async () => ({ authorizationServerUrl: "https://auth.test", authorizationServerMetadata: { registration_endpoint: "https://auth.test/register" } }),
     registerClient: async () => ({ client_id: "client", redirect_uris: ["http://localhost:4000/api/mcp/oauth/callback"] }),
@@ -30,7 +31,7 @@ async function oauthRoutes(exchangeError?: string) {
   const work = await dirs.make("mcp-oauth-redirect-");
   await fs.writeFile(path.join(work, "mcp.json"), JSON.stringify({ mcpServers: { calendar: { url: "https://calendar.test/mcp" } } }));
   const extension = createMcpExtension();
-  await extension.start({ credentials: credentials(), getDataDir: () => work, getConfig: () => ({ extensions: { multiUser: { enabled: true } } }), getAgent: () => ({ id: "casey", workspace: work }) });
+  await extension.start({ credentials: credentials(), getDataDir: () => work, getConfig: () => ({ branding: { name }, extensions: { multiUser: { enabled: true } } }), getAgent: () => ({ id: "casey", workspace: work }) });
   const app = routeApp();
   extension.registerRoutes(app);
   return async (route: string, query: Record<string, string>, body?: unknown): Promise<Response> => app.routes.get(route)!({
@@ -118,6 +119,17 @@ describe("MCP OAuth return redirects", () => {
     expect(callback.status).toBe(200);
     expect(callback.headers.get("Location")).toBeNull();
     expect(await callback.text()).toContain("You can close this window and return to Yoplai.");
+  });
+
+  it.each(["Acme", "Acme <Sheets>"])("renders %s as text in the popup return instruction", async (name) => {
+    const request = await oauthRoutes(undefined, name);
+    const authorization = await request("GET /mcp/oauth/authorize", { agent: "casey", server: "calendar", scope: "personal" });
+    const state = new URL(authorization.headers.get("Location")!).searchParams.get("state")!;
+    const callback = await request("GET /mcp/oauth/callback", { code: "code", state });
+
+    expect(callback.status).toBe(200);
+    const { document } = new JSDOM(await callback.text()).window;
+    expect(document.body.textContent).toContain(`You can close this window and return to ${name}.`);
   });
 
   it("keeps expired and missing flows on the popup error page", async () => {

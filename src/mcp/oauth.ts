@@ -15,6 +15,7 @@ import {
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 
 import { resolveAccountLabel } from "./account.js";
+import { oauthClientName } from "./branding.js";
 import type { McpStaticOAuthClient } from "./loader.js";
 import type { McpTokenResult } from "./client-manager.js";
 import { classifyMcpError } from "./errors.js";
@@ -170,7 +171,7 @@ export class McpOAuthStore {
   private readonly failures = new Map<string, FailedAttempt & { agent: string; scope: CredentialScope }>();
   private lastFailureAt = 0;
 
-  constructor(private readonly dataDir: string, private readonly redirectUri: string, private readonly credentials?: ScopedCredentials, private readonly identify?: ServerIdentityResolver, private readonly clientMetadataUrl?: string) {}
+  constructor(private readonly dataDir: string, private readonly redirectUri: string, private readonly credentials?: ScopedCredentials, private readonly identify?: ServerIdentityResolver, private readonly clientMetadataUrl?: string, private readonly getClientName: () => string = oauthClientName) {}
 
   private legacyKey(agent: string, server: string, scope: CredentialScope): CredentialKey {
     return { agentId: agent, integration: `mcp:${server}`, scope };
@@ -355,7 +356,7 @@ export class McpOAuthStore {
       : reusableClient ?? (cimd ? { client_id: cimd, redirect_uris: [this.redirectUri], token_endpoint_auth_method: "none" } : await registerClient(info.authorizationServerUrl, {
         metadata: info.authorizationServerMetadata,
         fetchFn: oauthFetch,
-        clientMetadata: { client_name: "Yoplai MCP", redirect_uris: [this.redirectUri], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" },
+        clientMetadata: { client_name: this.getClientName(), redirect_uris: [this.redirectUri], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" },
         // Register the same scopes as the authorize request: some servers (e.g. Scheduled) give a DCR client without scope an empty set.
         ...(scopes.length ? { scope: scopes.join(" ") } : {}),
       }));

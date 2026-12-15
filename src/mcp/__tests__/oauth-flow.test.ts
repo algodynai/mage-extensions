@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { routeApp, routeContext } from "./harness.js";
 
 const resolveAccountLabel = vi.hoisted(() => vi.fn());
 vi.mock("../account.js", () => ({ resolveAccountLabel }));
@@ -61,6 +62,35 @@ describe("MCP OAuth flow", () => {
     expect(register).toHaveBeenCalledWith("https://auth.test", expect.objectContaining({ scope: "locations:read tickets:read" }));
     expect(start).toHaveBeenCalledWith("https://auth.test", expect.objectContaining({ scope: "locations:read tickets:read", clientInformation: expect.objectContaining({ client_id: "client" }) }));
     expect(new URL(started.authorizationUrl).searchParams.get("prompt")).toBeNull();
+  });
+
+  it("registers new clients with the current gateway brand", async () => {
+    const register = vi.fn().mockResolvedValue({ client_id: "client", redirect_uris: [] });
+    vi.doMock("@modelcontextprotocol/sdk/client/auth.js", () => ({
+      discoverOAuthServerInfo: vi.fn().mockResolvedValue({ authorizationServerUrl: "https://auth.test", authorizationServerMetadata: { registration_endpoint: "https://auth.test/register" } }),
+      registerClient: register,
+      startAuthorization: vi.fn().mockResolvedValue({ authorizationUrl: new URL("https://auth.test/authorize"), codeVerifier: "verifier" }),
+      exchangeAuthorization: vi.fn(),
+      refreshAuthorization: vi.fn(),
+    }));
+    const { createMcpExtension } = await import("../index.js");
+    const work = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-oauth-flow-"));
+    dirs.push(work);
+    await fs.writeFile(path.join(work, "mcp.json"), JSON.stringify({ mcpServers: { example: { url: "https://mcp.test/server" } } }));
+    const extension = createMcpExtension();
+    let name: string | undefined;
+    await extension.start({ credentials: hostCredentials, getDataDir: () => work, getConfig: () => ({ branding: { name } }), getAgent: () => ({ id: "casey", workspace: work }) });
+    const app = routeApp();
+    extension.registerRoutes(app);
+    const authorize = app.routes.get("GET /mcp/oauth/authorize")!;
+    const context = routeContext({ agent: "casey", server: "example" });
+
+    await authorize(context);
+    expect(register).toHaveBeenNthCalledWith(1, "https://auth.test", expect.objectContaining({ clientMetadata: expect.objectContaining({ client_name: "Yoplai MCP" }) }));
+
+    name = "Acme";
+    await authorize(context);
+    expect(register).toHaveBeenNthCalledWith(2, "https://auth.test", expect.objectContaining({ clientMetadata: expect.objectContaining({ client_name: "Acme MCP" }) }));
   });
 
   it("uses a pre-registered client when the server lacks dynamic registration", async () => {

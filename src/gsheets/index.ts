@@ -17,7 +17,7 @@ const extension = defineToolExtension({
   description: "Google Sheets extension for spreadsheet discovery, metadata, tab reads, range reads, row appends, and range updates.",
   systemPrompt: `Use this extension for Google Sheets access.
 
-Authentication is handled by Yoplai extension config. Do not ask for or inspect Google service account environment variables.
+Authentication is handled by the extension config. Do not ask for or inspect Google service account environment variables.
 
 Use rowOffset, maxRows, and columns to limit large tabs when a full read is not needed.
 
