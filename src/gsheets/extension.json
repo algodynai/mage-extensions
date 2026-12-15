@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "tagline": "Read and update Google Sheets",
   "category": "data",
   "minYoplai": "0.11.0"

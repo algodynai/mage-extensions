@@ -14,6 +14,7 @@ import { adaptMcpTools, McpCallToolResultSchema, sanitizeSegment } from "./tool-
 import { withTimeout } from "./timeout.js";
 import { createIconResolver, dataIcon, inlineIcon, knownServer, normalizeServerIcon, siteLabel } from "./icon.js";
 import { buildOAuthClientMetadata } from "./client-metadata.js";
+import { oauthClientName, platformName, type BrandingConfig } from "./branding.js";
 import { McpOAuthStore, McpOAuthFlowError, OAuthClientRequiredError, hasProtectedResourceAuthServers, type ScopedCredentials, type CredentialScope, type AuditActor, type PendingOAuthFlow } from "./oauth.js";
 import { defineToolExtension, McpAppsError, type McpAppsContext, type McpApps } from "../tool-extension.js";
 
@@ -274,7 +275,7 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
-type McpRuntimeConfig = { agents?: Array<{ id: string }>; extensions?: Record<string, unknown>; env?: Record<string, string>; server?: { baseUrl?: string } };
+type McpRuntimeConfig = BrandingConfig & { agents?: Array<{ id: string }>; extensions?: Record<string, unknown>; env?: Record<string, string>; server?: { baseUrl?: string } };
 export interface CredentialConnectHost {
   registerOAuthConnector(extensionId: string, start: (options: { agentId: string; userId: string; actorEmail?: string; impersonatorUserId?: string; targetId: string; onComplete: (targetId: string) => Promise<void> }) => Promise<string>): () => void;
   requestLink(toolContext: unknown, target: { kind: "extension-oauth"; extensionId: string; targetId: string }): Promise<string | undefined>;
@@ -528,12 +529,13 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
 
   function html(server: string, success: boolean, message: string): string {
     const title = success ? "Connected" : "Connection failed";
+    const name = escapeHtml(platformName(runtime?.getConfig()));
     return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f8f9fa}
 .card{max-width:420px;padding:32px;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.12);text-align:center}
 h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{color:#3c4043;margin:0}</style></head>
 <body><div class="card"><h1>${title}</h1><p>${escapeHtml(message)}</p>
-<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to Yoplai.</p></div><script>window.opener?.postMessage({type:"yoplai-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*")</script>`;
+<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>window.opener?.postMessage({type:"yoplai-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*")</script>`;
   }
 
   function oauthResult(c: RouteContext, flow: PendingOAuthFlow | undefined, success: boolean, message: string): unknown {
@@ -807,7 +809,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       let server: McpServerConfig | undefined;
       try { server = loadedForAgent(agentId)?.servers.find((item) => item.name === name); } catch { return undefined; }
       return server?.type === "http" ? { url: server.url, clientId: server.oauth?.clientId } : undefined;
-    }, buildOAuthClientMetadata(redirectUri)?.url);
+    }, buildOAuthClientMetadata(redirectUri)?.url, () => oauthClientName(ctx.getConfig()));
     connect = ctx.credentialConnect;
     resolveIcon = createIconResolver(ctx.getDataDir());
     unregister = connect?.registerOAuthConnector("mcp", async ({ agentId, userId, actorEmail, impersonatorUserId, targetId, onComplete }) => {
@@ -818,7 +820,8 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
   },
   registerRoutes(app: RouteApp) {
     app.get("/mcp/oauth/client-metadata.json", async (c) => {
-      const metadata = runtime && buildOAuthClientMetadata(resolveOAuthRedirectUri(runtime.getConfig()));
+      const config = runtime?.getConfig();
+      const metadata = config && buildOAuthClientMetadata(resolveOAuthRedirectUri(config), oauthClientName(config));
       return metadata ? c.json(metadata.document) : c.text("Not found", 404);
     });
     function actor(c: RouteContext): AuditActor {

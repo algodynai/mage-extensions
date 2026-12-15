@@ -26,6 +26,25 @@ describe("MCP client metadata document", () => {
     });
   });
 
+  it("publishes the current branding name and falls back when it becomes blank", async () => {
+    vi.stubEnv("BASE_URL", "https://gateway.example.test");
+    const home = await dirs.make("mcp-metadata-");
+    const extension = createMcpExtension();
+    let name = " Acme ";
+    await extension.start({ getDataDir: () => home, getConfig: () => ({ branding: { name } }), getAgent: () => undefined });
+    const app = routeApp();
+    extension.registerRoutes(app);
+    const handler = app.routes.get("GET /mcp/oauth/client-metadata.json")!;
+
+    expect(await handler(routeContext({}, {}))).toMatchObject({ client_name: "Acme MCP" });
+
+    name = "Example";
+    expect(await handler(routeContext({}, {}))).toMatchObject({ client_name: "Example MCP" });
+
+    name = " \t ";
+    expect(await handler(routeContext({}, {}))).toMatchObject({ client_name: "Yoplai MCP" });
+  });
+
   it.each([
     "http://yoplai.example.com", "http://localhost:4000", "https://localhost",
     "https://gateway.localhost", "https://127.0.0.1", "https://127.42.1.2", "https://[::1]", "/",
