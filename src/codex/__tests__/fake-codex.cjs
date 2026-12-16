@@ -4,7 +4,7 @@ const readline = require("node:readline");
 const { join } = require("node:path");
 const scenario = JSON.parse(fs.readFileSync(join(__dirname, "scenario.json"), "utf8"));
 const log = (entry) => fs.appendFileSync(join(__dirname, "calls.jsonl"), JSON.stringify(entry) + "\n");
-log({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), hasToken: !!process.env.YOPLAI_MCP_TOKEN });
+log({ pid: process.pid, argv: process.argv.slice(2), cwd: process.cwd(), hasToken: !!process.env.MAGE_MCP_TOKEN });
 const send = (packet) => console.log(JSON.stringify(packet));
 const notify = (method, params) => send({ method, params });
 const result = (id, value) => send({ id, result: value });
@@ -99,7 +99,7 @@ lines.on("line", (line) => {
       if (scenario.failure) {
         if (scenario.failure === "stderr-tail") {
           for (let index = 1; index <= 5; index++) console.error("diagnostic " + index);
-          console.error("last diagnostic: " + process.env.YOPLAI_MCP_TOKEN);
+          console.error("last diagnostic: " + process.env.MAGE_MCP_TOKEN);
         }
         notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "failed", error: scenario.failure === "turn-failed" ? { message: "Model is unavailable" } : null } });
         break;

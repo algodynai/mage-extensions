@@ -29,10 +29,10 @@ configuration; the extension stores no tokens or analytics data.
 ```bash
 pnpm install
 pnpm build
-ln -sfn "$PWD/dist/google-search-console" "$YOPLAI_HOME/extensions/google-search-console"
+ln -sfn "$PWD/dist/google-search-console" "$MAGE_HOME/extensions/google-search-console"
 ```
 
-Set `YOPLAI_HOME` to your host's configuration directory before installing.
+Set `MAGE_HOME` to your host's configuration directory before installing.
 
 ## Tools
 

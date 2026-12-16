@@ -39,13 +39,13 @@ export function startAppServer(
   const send = (packet: RpcMessage) => stdin?.write(JSON.stringify({ jsonrpc: "2.0", ...packet }));
   const { mcp } = options;
   const args = mcp ? [
-    "-c", `mcp_servers.yoplai.url=${JSON.stringify(mcp.url)}`,
-    "-c", 'mcp_servers.yoplai.bearer_token_env_var="YOPLAI_MCP_TOKEN"',
+    "-c", `mcp_servers.mage.url=${JSON.stringify(mcp.url)}`,
+    "-c", 'mcp_servers.mage.bearer_token_env_var="MAGE_MCP_TOKEN"',
     "app-server",
   ] : ["app-server"];
   const closed = runCli(binary, args, {
     cwd: options.cwd,
-    env: mcp ? { ...options.env, YOPLAI_MCP_TOKEN: mcp.token } : options.env,
+    env: mcp ? { ...options.env, MAGE_MCP_TOKEN: mcp.token } : options.env,
     signal: controller.signal,
     onInput: (input) => { stdin = input; },
     onLine(line) {
@@ -110,7 +110,7 @@ export function startAppServer(
     terminate: () => controller.abort(),
     async initialize() {
       await request("initialize", {
-        clientInfo: { name: "yoplai", version: "0.1.0" },
+        clientInfo: { name: "mage", version: "0.1.0" },
         capabilities: { experimentalApi: true },
       });
       send({ method: "initialized", params: {} });

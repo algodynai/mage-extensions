@@ -1,6 +1,6 @@
 {
-  "version": "0.1.9",
-  "tagline": "Run Yoplai agents on the local Claude Code CLI",
+  "version": "0.1.10",
+  "tagline": "Run Mage agents on the local Claude Code CLI",
   "category": "developer",
-  "minYoplai": "0.30.0-0"
+  "minMage": "0.30.0-0"
 }

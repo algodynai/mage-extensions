@@ -11,7 +11,7 @@ let dir: string;
 let binary: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "yoplai-agy-test-"));
+  dir = await mkdtemp(join(tmpdir(), "mage-agy-test-"));
   binary = join(dir, "agy");
 });
 
@@ -191,13 +191,13 @@ test("resumes across runtime instances with a fresh bridge token and recovers a 
     .map(({ method, params }) => [method, params])).toEqual([
     ["session/new", {
       cwd: dir, mcpServers: [{
-        type: "http", name: "yoplai", url: "http://127.0.0.1:1234/mcp",
+        type: "http", name: "mage", url: "http://127.0.0.1:1234/mcp",
         headers: [{ name: "Authorization", value: "Bearer example-first" }],
       }], _meta: { antigravity: { systemPrompt: { append: "System instructions" } } },
     }],
     ...["session-1", "gone", undefined].map((sessionId) => [sessionId ? "session/resume" : "session/new", {
       ...(sessionId ? { sessionId } : {}), cwd: dir, mcpServers: [{
-        type: "http", name: "yoplai", url: "http://127.0.0.1:1234/mcp",
+        type: "http", name: "mage", url: "http://127.0.0.1:1234/mcp",
         headers: [{ name: "Authorization", value: "Bearer example-second" }],
       }], _meta: { antigravity: { systemPrompt: { append: "Updated system instructions" } } },
     }]),
@@ -269,7 +269,7 @@ test("lists the advertised model IDs and closes the temporary ACP session", asyn
   expect(submitted).toMatchObject([
     { method: "argv", args: ["acp", "--disable-telemetry"] },
     { method: "initialize" },
-    { method: "session/new", params: { cwd: expect.stringContaining("yoplai-antigravity-models-"), mcpServers: [] } },
+    { method: "session/new", params: { cwd: expect.stringContaining("mage-antigravity-models-"), mcpServers: [] } },
     { method: "session/close", params: { sessionId: "session-1" } },
   ]);
   expect(await (await setup({ path: join(dir, "missing-agy") })).runtime.listModels()).toEqual([]);
@@ -278,7 +278,7 @@ test("lists the advertised model IDs and closes the temporary ACP session", asyn
 test("allows ACP tool permission and streams native tools once alongside bridge-owned history", async () => {
   await fakeAgy(`
     if (method === "session/prompt") {
-      const name = "mcp_yoplai_send_file";
+      const name = "mcp_mage_send_file";
       const toolCall = { toolCallId: "call_bridge", name, title: "Run " + name,
         rawInput: { path: "sample.txt", toolSummary: "Send sample" }, status: "pending" };
       update({ sessionUpdate: "tool_call", ...toolCall });
@@ -323,8 +323,8 @@ test("allows ACP tool permission and streams native tools once alongside bridge-
   ]);
   expect(history.filter(({ type }) => type === "tool_call" || type === "tool_result")
     .map(({ timestamp, ...event }) => event)).toEqual([
-    { type: "tool_call", id: "call_bridge", name: "mcp_yoplai_send_file", args: { path: "sample.txt", toolSummary: "Send sample" } },
-    { type: "tool_result", id: "call_bridge", name: "mcp_yoplai_send_file", content: "Sent sample.txt", isError: false },
+    { type: "tool_call", id: "call_bridge", name: "mcp_mage_send_file", args: { path: "sample.txt", toolSummary: "Send sample" } },
+    { type: "tool_result", id: "call_bridge", name: "mcp_mage_send_file", content: "Sent sample.txt", isError: false },
     { type: "tool_call", id: "call_native", name: "run_command", args: { command: "printf ok" } },
     { type: "tool_result", id: "call_native", name: "run_command", content: "ok", isError: false },
   ]);
@@ -402,7 +402,7 @@ test("Stop cancels a hung prompt and the next turn resumes successfully", async 
   expect(await runtime.run({ ...params, message: "Cancel." })).toEqual({ text: "", aborted: true });
 }, 8000);
 
-test("replays Antigravity's recorded native tool and Yoplai tool updates", async () => {
+test("replays Antigravity's recorded native tool and Mage tool updates", async () => {
   const fixture = await readFile(new URL("./fixtures/agy-1.5.25.jsonl", import.meta.url), "utf8");
   await fakeAgy(`
     if (method === "session/prompt") {
@@ -425,7 +425,7 @@ test("replays Antigravity's recorded native tool and Yoplai tool updates", async
   ]);
   expect(history.filter(({ type }) => type === "tool_result")).toMatchObject([
     { type: "tool_result", id: "call_1", name: "run_command", isError: false },
-    { type: "tool_result", id: "call_2", name: "mcp_yoplai_send_file", isError: false, content: "File sent to user" },
+    { type: "tool_result", id: "call_2", name: "mcp_mage_send_file", isError: false, content: "File sent to user" },
   ]);
 });
 

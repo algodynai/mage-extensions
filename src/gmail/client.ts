@@ -116,7 +116,7 @@ function textPart(text: string, mimeType: string): string {
   return [`Content-Type: ${mimeType}; charset=UTF-8`, ...(encoded ? ["Content-Transfer-Encoding: base64"] : []), "", encoded ? base64(Buffer.from(text)) : text].join("\r\n");
 }
 function multipart(parts: string[], subtype: string): string {
-  const boundary = `yoplai-${crypto.randomUUID()}`;
+  const boundary = `mage-${crypto.randomUUID()}`;
   return [`Content-Type: multipart/${subtype}; boundary="${boundary}"`, "", ...parts.map((part) => `--${boundary}\r\n${part}`), `--${boundary}--`].join("\r\n");
 }
 function rawMessage(params: CreateDraftParams, replyMessageId?: string, files: OutgoingAttachment[] = []): string {
@@ -285,7 +285,7 @@ export class GmailClient {
   private draft(id: string, message: GmailMessage) { return { id, subject: header(message, "Subject"), threadId: message.threadId ?? "", toRecipients: recipients(message, "To"), ccRecipients: recipients(message, "Cc"), bccRecipients: recipients(message, "Bcc"), plaintextBody: body(message.payload), date: date(message), attachments: attachmentParts(message.payload, true).map((part) => ({ filename: part.filename!, mimeType: part.mimeType ?? "application/octet-stream", size: part.body?.size ?? 0 })) }; }
   private async modify(path: string, labelIds: string[], remove: boolean) { await this.request(path, { method: "POST", body: JSON.stringify(remove ? { removeLabelIds: labelIds } : { addLabelIds: labelIds }) }); }
   private async uploadMessage(path: string, method: string, mime: string, signal: AbortSignal, metadata?: object) {
-    const boundary = `yoplai-upload-${crypto.randomUUID()}`;
+    const boundary = `mage-upload-${crypto.randomUUID()}`;
     const body = metadata ? [`--${boundary}`, "Content-Type: application/json; charset=UTF-8", "", JSON.stringify(metadata), `--${boundary}`, "Content-Type: message/rfc822", "", mime, `--${boundary}--`, ""].join("\r\n") : mime;
     return this.request(`${path}?uploadType=${metadata ? "multipart" : "media"}`, { method, signal, body, headers: { "Content-Type": metadata ? `multipart/related; boundary="${boundary}"` : "message/rfc822" } }, undefined, "https://gmail.googleapis.com/upload/gmail/v1/users/me");
   }

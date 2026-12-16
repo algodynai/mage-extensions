@@ -210,7 +210,7 @@ export function createClaudeCodeExtension() {
       const mcp = await params.host.mcp?.();
       let temporaryDir: string | undefined;
       const temporaryFile = async (name: string, contents: string) => {
-        temporaryDir ??= await mkdtemp(join(tmpdir(), "yoplai-claude-"));
+        temporaryDir ??= await mkdtemp(join(tmpdir(), "mage-claude-"));
         const file = join(temporaryDir, name);
         await writeFile(file, contents, { mode: 0o600 });
         return file;
@@ -218,7 +218,7 @@ export function createClaudeCodeExtension() {
       try {
         if (mcp) {
           const file = await temporaryFile("mcp.json", JSON.stringify({
-            mcpServers: { yoplai: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } },
+            mcpServers: { mage: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } },
           }));
           args.push("--mcp-config", file);
         }

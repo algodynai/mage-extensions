@@ -11,7 +11,7 @@ let dir: string;
 let binary: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "yoplai-claude-test-"));
+  dir = await mkdtemp(join(tmpdir(), "mage-claude-test-"));
   binary = join(dir, "claude");
 });
 
@@ -583,17 +583,17 @@ emit({ type: "result", result: "Done." });
   const invocation = JSON.parse(await readFile(join(dir, "mcp-invocation.json"), "utf8"));
   expect(invocation).toMatchObject({
     strict: false, mode: 0o600, config: {
-      mcpServers: { yoplai: { type: "http", url: "http://127.0.0.1:41234/mcp", headers: { Authorization: "Bearer invented-token" } } },
+      mcpServers: { mage: { type: "http", url: "http://127.0.0.1:41234/mcp", headers: { Authorization: "Bearer invented-token" } } },
     },
   });
   await expect(readFile(invocation.file)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("shows Yoplai tool names and views and hides bookkeeping in the stream and history", async () => {
+test("shows Mage tool names and views and hides bookkeeping in the stream and history", async () => {
   await fakeClaude(`
 emit({ type: "assistant", message: { content: [
-  { type: "tool_use", id: "file-1", name: "mcp__yoplai__send_file", input: { path: "orchard.txt" } },
-  { type: "tool_use", id: "hidden-1", name: "mcp__yoplai__note_turn", input: {} },
+  { type: "tool_use", id: "file-1", name: "mcp__mage__send_file", input: { path: "orchard.txt" } },
+  { type: "tool_use", id: "hidden-1", name: "mcp__mage__note_turn", input: {} },
   { type: "tool_use", id: "other-1", name: "mcp__notes__read", input: {} },
 ] } });
 emit({ type: "user", message: { content: [
@@ -604,7 +604,7 @@ emit({ type: "user", message: { content: [
 emit({ type: "result", result: "Done." });
 `);
   const { runtime, params, events, history } = await setup();
-  const fileView = { server: "yoplai", tool: "send_file", resourceUri: "ui://yoplai/file-viewer" };
+  const fileView = { server: "mage", tool: "send_file", resourceUri: "ui://mage/file-viewer" };
   const reference = { ...fileView, recordId: "orchard-view" };
   function resolveTool(name: string, id: string, phase: "call"): { name: string; hidden?: boolean; view?: typeof fileView } | undefined;
   function resolveTool(name: string, id: string, phase: "result"): { name: string; hidden?: boolean; view?: typeof reference } | undefined;

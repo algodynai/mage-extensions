@@ -52,7 +52,7 @@ async function setup(entry: Record<string, unknown>, icon: () => string | undefi
 }
 
 it("saves a managed server icon and serves it after restart without network", async () => {
-  const t = await setup({ url: "https://remote.example.test/mcp", yoplaiManaged: true });
+  const t = await setup({ url: "https://remote.example.test/mcp", mageManaged: true });
   const first = await t.start();
   await expect(first.call("GET /mcp/servers", { agent: "agent" })).resolves.toMatchObject({ servers: [{ iconUrl: SERVER_ICON }] });
   expect((await t.read()).mcpServers.remote.serverIcon).toBe(SERVER_ICON);
@@ -79,7 +79,7 @@ it("captures an enabled shared server icon for catalog and agent cards", async (
 
 it("refreshes a user icon, persists it, and keeps it when initialize later omits icons", async () => {
   let reported: string | undefined = "https://icons.test/new.gif";
-  const t = await setup({ url: "https://remote.example.test/mcp", yoplaiManaged: true, serverIcon: "https://icons.test/old.png" }, () => reported);
+  const t = await setup({ url: "https://remote.example.test/mcp", mageManaged: true, serverIcon: "https://icons.test/old.png" }, () => reported);
   const live = await t.start();
   await expect(live.call("POST /mcp/servers/icon/refresh", { agent: "agent", server: "remote" })).resolves.toMatchObject({ status: "updated", server: { iconUrl: NEW_ICON } });
   expect((await t.read()).mcpServers.remote.serverIcon).toBe(NEW_ICON);
@@ -89,7 +89,7 @@ it("refreshes a user icon, persists it, and keeps it when initialize later omits
 });
 
 it("never reports updated when saving a managed icon fails, and keeps the old icon on disk", async () => {
-  const t = await setup({ url: "https://remote.example.test/mcp", yoplaiManaged: true, serverIcon: OLD_ICON }, () => "https://icons.test/new.gif");
+  const t = await setup({ url: "https://remote.example.test/mcp", mageManaged: true, serverIcon: OLD_ICON }, () => "https://icons.test/new.gif");
   const before = await fs.readFile(t.file, "utf8");
   const live = await t.start();
   const rename = syncFs.renameSync;
@@ -108,7 +108,7 @@ it("never reports updated when saving a managed icon fails, and keeps the old ic
 });
 
 it("hides the saved icon in the editor and ignores submitted replacements", async () => {
-  const t = await setup({ url: "https://remote.example.test/mcp", yoplaiManaged: true, serverIcon: "https://icons.test/saved.png" });
+  const t = await setup({ url: "https://remote.example.test/mcp", mageManaged: true, serverIcon: "https://icons.test/saved.png" });
   const live = await t.start();
   const query = { agent: "agent", server: "remote" };
   const result = await live.call("GET /mcp/servers/config", query);
@@ -130,7 +130,7 @@ it("refreshes the unauthenticated catalog icon and returns it to the admin", asy
 });
 
 it("leaves an unconnected OAuth user server untouched and requires sign-in", async () => {
-  const t = await setup({ url: "https://remote.example.test/mcp", oauth: { clientId: "client" }, yoplaiManaged: true, serverIcon: "https://icons.test/kept.png" });
+  const t = await setup({ url: "https://remote.example.test/mcp", oauth: { clientId: "client" }, mageManaged: true, serverIcon: "https://icons.test/kept.png" });
   const original = await fs.readFile(t.file, "utf8");
   const network = vi.fn(() => { throw new Error("must connect first"); });
   vi.stubGlobal("fetch", network);
@@ -169,7 +169,7 @@ it("returns not_connected for a catalog requiring sign-in and still replaces its
 });
 
 it("does nothing when an expired OAuth grant has no refresh token", async () => {
-  const t = await setup({ url: "https://remote.example.test/mcp", yoplaiManaged: true, oauth: { clientId: "client" } });
+  const t = await setup({ url: "https://remote.example.test/mcp", mageManaged: true, oauth: { clientId: "client" } });
   const store = new McpOAuthStore(t.home, "http://localhost/callback", t.host);
   await store.write("agent", "remote", { client: { client_id: "client", redirect_uris: [] }, tokens: { access_token: "expired", token_type: "Bearer" }, connectedAt: "2026-01-01T00:00:00Z", expiresAt: "2020-01-01T00:00:00Z", authorizationServerUrl: "https://auth.example.test" }, { type: "personal", userId: "user-a" });
   const original = await fs.readFile(t.file, "utf8");
@@ -209,7 +209,7 @@ it("times out a catalog initialize, closes a late client, and keeps serving othe
 });
 
 it("retries a memoized favicon miss, replaces a cached hit, and keeps a hit on a later miss", async () => {
-  const t = await setup({ url: "https://remote.example.test/mcp", yoplaiManaged: true }, () => undefined);
+  const t = await setup({ url: "https://remote.example.test/mcp", mageManaged: true }, () => undefined);
   let found: string | undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "https://icons.test/server.png") return pngResponse();
@@ -229,7 +229,7 @@ it("retries a memoized favicon miss, replaces a cached hit, and keeps a hit on a
 });
 
 it("uses the known icon before a reported icon and cached favicon on every card surface", async () => {
-  const t = await setup({ url: "https://calendarmcp.googleapis.com/mcp/v1", yoplaiManaged: true, serverIcon: "https://icons.test/saved.png" });
+  const t = await setup({ url: "https://calendarmcp.googleapis.com/mcp/v1", mageManaged: true, serverIcon: "https://icons.test/saved.png" });
   await fs.writeFile(path.join(t.home, "mcp.json"), JSON.stringify({ mcpServers: { calendar: { url: "https://calendarmcp.googleapis.com/mcp/v1", serverIcon: "https://icons.test/catalog.png" } } }));
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (new URL(url).hostname === "ssl.gstatic.com") return gifResponse();
@@ -258,7 +258,7 @@ it("rejects unknown, shared, and stdio refresh targets without rewriting config"
 });
 
 it("bounds user refresh connection to ten seconds without a separate OAuth probe", async () => {
-  const t = await setup({ url: "https://slow.example.test/mcp", yoplaiManaged: true });
+  const t = await setup({ url: "https://slow.example.test/mcp", mageManaged: true });
   const network = vi.fn(() => new Promise<Response>(() => {}));
   vi.stubGlobal("fetch", network);
   let started = false;
@@ -275,7 +275,7 @@ it("bounds user refresh connection to ten seconds without a separate OAuth probe
 });
 
 it("inlines live stdio icons without downloading them on named status reads", async () => {
-  const t = await setup({ command: "node", yoplaiManaged: true });
+  const t = await setup({ command: "node", mageManaged: true });
   const live = await t.start();
   await expect(live.call("GET /mcp/servers", { agent: "agent" })).resolves.toMatchObject({ servers: [{ type: "stdio", iconUrl: SERVER_ICON }] });
   const network = vi.fn(() => new Promise<Response>(() => {}));

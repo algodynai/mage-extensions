@@ -8,7 +8,7 @@ Tools are mounted as `pipedrive_<name>`. Authentication is one shared Pipedrive 
 
 `allowWrite` defaults to `false`; existing agents stay read-only until a root or agent setting turns it on. The agent setting overrides the root default, including an explicit `false`; omitting it inherits the root value (so a root `true` enables writes for every agent that does not set `false`).
 
-`yoplai.json` (shared defaults):
+`mage.json` (shared defaults):
 
 ```json
 {
@@ -18,7 +18,7 @@ Tools are mounted as `pipedrive_<name>`. Authentication is one shared Pipedrive 
 }
 ```
 
-`~/.yoplai/agents/<agent>/agent.yaml`:
+`~/.mage/agents/<agent>/agent.yaml`:
 
 ```yaml
 extensions:

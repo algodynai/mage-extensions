@@ -31,7 +31,7 @@ describe("MCP routes with multi-user enabled", () => {
     const file = path.join(workspace, "mcp.json");
     const original = JSON.stringify({
       mcpServers: {
-        docs: { url: "https://docs.example.test/mcp", headers: {}, yoplaiManaged: true },
+        docs: { url: "https://docs.example.test/mcp", headers: {}, mageManaged: true },
         calendar: { url: "https://calendar.example.test/mcp", oauth: { clientId: "fixture" } },
       },
     }, null, 2) + "\n";

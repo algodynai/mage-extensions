@@ -24,7 +24,7 @@ Every successful result includes `account`, the connected mailbox identity.
 
 ## How OAuth works
 
-Same model as the Google Drive extension: **no credential goes in the extension config**. The Google app credentials live host-side in Yoplai's OAuth framework; the agent config only *opts in*. Setup is two parts: **operator** (register a Google OAuth client + configure Yoplai once) and **user** (click Connect).
+Same model as the Google Drive extension: **no credential goes in the extension config**. The Google app credentials live host-side in Mage's OAuth framework; the agent config only *opts in*. Setup is two parts: **operator** (register a Google OAuth client + configure Mage once) and **user** (click Connect).
 
 Each time the host builds the agent's tools, it injects a freshly resolved access token. Until connected — or when the grant expires, lacks scope, or is rate limited — tools return a documented not-connected signal (never a raw 401):
 
@@ -41,14 +41,14 @@ Each time the host builds the agent's tools, it injects a freshly resolved acces
 ```bash
 pnpm install
 pnpm build
-ln -sfn "$PWD/dist/gmail" ~/.yoplai/extensions/gmail
+ln -sfn "$PWD/dist/gmail" ~/.mage/extensions/gmail
 ```
 
 ## 2. Enable it for an agent
 
 Opt in under `extensions` in the agent's `agent.yaml`; the host injects the token. Sending is off by default; enable it only for agents that should send mail.
 
-`~/.yoplai/agents/<agent>/agent.yaml`:
+`~/.mage/agents/<agent>/agent.yaml`:
 
 ```yaml
 extensions:
@@ -97,18 +97,18 @@ In the [Google Cloud Console](https://console.cloud.google.com/):
 
 Already set up Google OAuth for the Google Drive extension? Reuse the same client — just add the Gmail API + scopes to it; steps 4–5 below are then already done.
 
-## 4. Operator: configure Yoplai (host `yoplai.json`)
+## 4. Operator: configure Mage (host `mage.json`)
 
-Google credentials go under a top-level `oauth` key in `yoplai.json` (BYO — bring-your-own client). `$env:` refs are supported and recommended.
+Google credentials go under a top-level `oauth` key in `mage.json` (BYO — bring-your-own client). `$env:` refs are supported and recommended.
 
-`~/.yoplai/yoplai.json`:
+`~/.mage/mage.json`:
 
 ```jsonc
 {
   "version": 3,
   "agents": "./agents/*",
   "oauth": {
-    "redirectBaseUrl": "https://yoplai.example.com",
+    "redirectBaseUrl": "https://mage.example.com",
     "providers": {
       "google": {
         "clientId": "$env:GOOGLE_CLIENT_ID",
@@ -120,7 +120,7 @@ Google credentials go under a top-level `oauth` key in `yoplai.json` (BYO — br
 }
 ```
 
-Actual secrets in `$YOPLAI_HOME/.env`:
+Actual secrets in `$MAGE_HOME/.env`:
 
 ```bash
 GOOGLE_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
@@ -134,7 +134,7 @@ Notes:
 
 ## 5. User: connect
 
-In the Yoplai web UI, open the agent's **Gmail** extension page (or the agent's **My connections** tab), pick the **Just me** or **Whole team** tab, and click **Connect**. This opens Google's consent screen; on return the state shows **Connected as `<email>`**.
+In the Mage web UI, open the agent's **Gmail** extension page (or the agent's **My connections** tab), pick the **Just me** or **Whole team** tab, and click **Connect**. This opens Google's consent screen; on return the state shows **Connected as `<email>`**.
 
 - **Needs reconnect** (grant revoked/expired-beyond-refresh) → click **Reconnect**.
 - **Disconnect** revokes and clears the grant.
@@ -146,4 +146,4 @@ In the Yoplai web UI, open the agent's **Gmail** extension page (or the agent's 
 - `list_drafts` always returns Gmail Draft resource IDs with full draft fields. The optional `query` goes to the Gmail `drafts.list` `q` parameter and uses Gmail search syntax.
 - `list_labels` returns user-defined labels only, as the Gmail MCP contract does. Gmail system label IDs such as `INBOX`, `TRASH`, `SPAM`, `STARRED`, `UNREAD`, and `IMPORTANT` remain valid inputs for label mutation tools.
 
-Operator reference (host repo): `yoplai/docs/oauth-google-drive-setup.md` (same Google OAuth framework).
+Operator reference (host repo): `mage/docs/oauth-google-drive-setup.md` (same Google OAuth framework).

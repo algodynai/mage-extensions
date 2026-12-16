@@ -141,7 +141,7 @@ export class SdkMcpClientHandle implements McpClientHandle {
   ) {}
 
   static async connect(server: McpServerConfig, accessToken?: string, statusOnly = false, options?: { signal?: AbortSignal; transportFactory?: (server: McpServerConfig, accessToken?: string) => Transport }): Promise<SdkMcpClientHandle> {
-    const client = new Client({ name: "yoplai-mcp", version: "0.1.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } }, jsonSchemaValidator: sharedJsonSchemaValidator });
+    const client = new Client({ name: "mage-mcp", version: "0.1.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } }, jsonSchemaValidator: sharedJsonSchemaValidator });
     const transport = (options?.transportFactory ?? createTransport)(server, accessToken);
     try {
       options?.signal?.throwIfAborted();

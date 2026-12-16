@@ -86,7 +86,7 @@ describe("MCP OAuth flow", () => {
     const context = routeContext({ agent: "casey", server: "example" });
 
     await authorize(context);
-    expect(register).toHaveBeenNthCalledWith(1, "https://auth.test", expect.objectContaining({ clientMetadata: expect.objectContaining({ client_name: "Yoplai MCP" }) }));
+    expect(register).toHaveBeenNthCalledWith(1, "https://auth.test", expect.objectContaining({ clientMetadata: expect.objectContaining({ client_name: "Mage MCP" }) }));
 
     name = "Acme";
     await authorize(context);

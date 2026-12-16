@@ -56,7 +56,7 @@ describe("McpOAuthStore", () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-refresh-resource-")); dirs.push(dataDir);
     const store = new McpOAuthStore(dataDir, "http://localhost/callback", hostCredentials, () => ({ url: "https://mcp.remote.example/mcp" }));
     await store.write("henry", "remote", {
-      client: { client_id: "https://yoplai.example/oauth/client-metadata.json", redirect_uris: ["http://localhost/callback"], token_endpoint_auth_method: "none" }, clientSource: "cimd",
+      client: { client_id: "https://mage.example/oauth/client-metadata.json", redirect_uris: ["http://localhost/callback"], token_endpoint_auth_method: "none" }, clientSource: "cimd",
       tokens: { access_token: "expired", refresh_token: "refresh-1", token_type: "Bearer" },
       connectedAt: "2026-01-01T00:00:00Z", expiresAt: "2020-01-01T00:00:00Z", authorizationServerUrl: "https://auth.remote.example", state: "connected",
     });

@@ -1,6 +1,6 @@
 {
-  "version": "0.1.6",
-  "tagline": "Run Yoplai agents on the local Pi CLI",
+  "version": "0.1.7",
+  "tagline": "Run Mage agents on the local Pi CLI",
   "category": "developer",
-  "minYoplai": "0.30.0-0"
+  "minMage": "0.30.0-0"
 }

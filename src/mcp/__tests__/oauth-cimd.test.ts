@@ -8,11 +8,12 @@ const checkGatewayReachability = vi.hoisted(() => vi.fn());
 vi.mock("../gateway-reachability.js", () => ({ checkGatewayReachability }));
 
 const dirs = tempDirs();
-const callback = "https://yoplai.example.com/api/mcp/oauth/callback";
-const documentUrl = "https://yoplai.example.com/api/mcp/oauth/client-metadata.json";
+const callback = "https://mage.example.com/api/mcp/oauth/callback";
+const documentUrl = "https://mage.example.com/api/mcp/oauth/client-metadata.json";
 const serverUrl = "https://mcp.example.test/mcp";
 
 beforeEach(() => {
+  vi.stubEnv("MAGE_MCP_OAUTH_CIMD", undefined);
   vi.stubEnv("YOPLAI_MCP_OAUTH_CIMD", undefined);
   checkGatewayReachability.mockReset().mockResolvedValue({ public: true, reason: "public DNS address" });
 });
@@ -67,8 +68,10 @@ describe("MCP OAuth client metadata documents", () => {
     { mode: "auto", clientId: "registered", checksDns: true },
     { mode: "off", clientId: "registered", checksDns: false },
     { mode: "on", clientId: documentUrl, checksDns: false },
-  ])("chooses $clientId for a private gateway in $mode mode", async ({ mode, clientId, checksDns }) => {
-    vi.stubEnv("YOPLAI_MCP_OAUTH_CIMD", mode);
+    { mode: undefined, legacyMode: "on", clientId: "registered", checksDns: true },
+  ])("chooses $clientId for a private gateway in $mode mode (old setting: $legacyMode)", async ({ mode, legacyMode, clientId, checksDns }) => {
+    vi.stubEnv("MAGE_MCP_OAUTH_CIMD", mode);
+    vi.stubEnv("YOPLAI_MCP_OAUTH_CIMD", legacyMode);
     checkGatewayReachability.mockResolvedValue({ public: false, reason: "only non-public addresses" });
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const sdk = authServer();
@@ -124,8 +127,8 @@ describe("MCP OAuth client metadata documents", () => {
   });
 
   it.each([
-    { name: "unadvertised CIMD", origin: "https://yoplai.example.com", advertised: false, expected: "registered" },
-    { name: "http gateway", origin: "http://yoplai.example.com", advertised: true, expected: "registered" },
+    { name: "unadvertised CIMD", origin: "https://mage.example.com", advertised: false, expected: "registered" },
+    { name: "http gateway", origin: "http://mage.example.com", advertised: true, expected: "registered" },
     { name: "localhost gateway", origin: "http://localhost:4000", advertised: true, expected: "registered" },
     { name: "https localhost gateway", origin: "https://localhost", advertised: true, expected: "registered" },
     { name: "https localhost subdomain", origin: "https://dev.localhost", advertised: true, expected: "registered" },

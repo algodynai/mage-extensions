@@ -164,7 +164,7 @@ export function createGrokExtension() {
       return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "yoplai-grok-models-"));
+        const cwd = await mkdtemp(join(tmpdir(), "mage-grok-models-"));
         try {
           signal.throwIfAborted();
           const acp = startAcp(binary, { ...processOptions, cwd });
@@ -245,7 +245,7 @@ export function createGrokExtension() {
         await authenticate(acp, initialized, apiKey);
         abortSignal.throwIfAborted();
         const sessionParams = { cwd, _meta: { rules: text }, mcpServers: mcp ? [{
-          type: "http", name: "yoplai", url: mcp.url,
+          type: "http", name: "mage", url: mcp.url,
           headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
         }] : [] };
         let sessionId = saved?.id;

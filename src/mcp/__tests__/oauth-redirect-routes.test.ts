@@ -118,7 +118,7 @@ describe("MCP OAuth return redirects", () => {
     const callback = await request("GET /mcp/oauth/callback", { code: "code", state });
     expect(callback.status).toBe(200);
     expect(callback.headers.get("Location")).toBeNull();
-    expect(await callback.text()).toContain("You can close this window and return to Yoplai.");
+    expect(await callback.text()).toContain("You can close this window and return to Mage.");
   });
 
   it.each(["Acme", "Acme <Sheets>"])("renders %s as text in the popup return instruction", async (name) => {
@@ -143,7 +143,7 @@ describe("MCP OAuth return redirects", () => {
       const callback = await request("GET /mcp/oauth/callback", query);
       expect(callback.status).toBe(400);
       expect(callback.headers.get("Location")).toBeNull();
-      expect(await callback.text()).toContain("You can close this window and return to Yoplai.");
+      expect(await callback.text()).toContain("You can close this window and return to Mage.");
     }
   });
 });

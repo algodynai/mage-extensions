@@ -3,7 +3,7 @@ import { environmentCredentials, redact } from "../local-cli/errors.js";
 import type { ModelUsage, RuntimeMcp, RuntimeRunParams } from "../local-cli/runtime.js";
 import { modelUsage } from "../local-cli/usage.js";
 
-const yoplaiToolPrefix = "mcp__yoplai__";
+const mageToolPrefix = "mcp__mage__";
 
 const content = z.object({
   type: z.string(),
@@ -287,7 +287,7 @@ export class ClaudeTurn {
         }
         if (block.type === "tool_use" && block.id && block.name) {
           this.hasContent = true;
-          const bridgeName = block.name.startsWith(yoplaiToolPrefix) ? block.name.slice(yoplaiToolPrefix.length) : undefined;
+          const bridgeName = block.name.startsWith(mageToolPrefix) ? block.name.slice(mageToolPrefix.length) : undefined;
           const display = bridgeName ? this.mcp?.resolveTool(bridgeName, block.id, "call") : undefined;
           if (display?.hidden) continue;
           const tool = { name: display?.name ?? block.name, parentToolCallId: parent ?? undefined, bridgeName };

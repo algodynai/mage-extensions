@@ -109,7 +109,7 @@ async function checkTools(bundles, scratch) {
   }
 }
 
-const scratch = await mkdtemp(join(await realpath(tmpdir()), "yoplai-release-smoke-"));
+const scratch = await mkdtemp(join(await realpath(tmpdir()), "mage-release-smoke-"));
 try {
   for (let path = scratch; ; path = dirname(path)) {
     assert(!existsSync(join(path, "node_modules")), `Smoke folder has access to dependencies at ${path}.`);

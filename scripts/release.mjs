@@ -131,8 +131,8 @@ for (const folder of folders.sort()) {
     await copyFile(candidate, join(output, iconAsset));
     break;
   }
-  const { version, tagline, category, minYoplai, docsUrl = `${REPO}/tree/main/src/${folder}` } = meta;
-  const details = { id, name, description, tagline, category, version, minYoplai, docsUrl };
+  const { version, tagline, category, minMage, docsUrl = `${REPO}/tree/main/src/${folder}` } = meta;
+  const details = { id, name, description, tagline, category, version, minMage, docsUrl };
   const manifest = { ...details, entry: "index.js", icon };
   await writeFile(join(extensionDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   const asset = `${id}-${version}.tgz`;

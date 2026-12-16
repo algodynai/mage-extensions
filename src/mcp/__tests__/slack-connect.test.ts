@@ -72,7 +72,7 @@ describe("MCP Slack credential connect", () => {
   it("forwards exact execution context and the configured server id, ignoring tool params", async () => {
     const dir = await directory();
     const toolContext = { userId: "user-a", traceId: "trace-7", suppliedServer: "attacker-server" };
-    const requestLink = vi.fn().mockResolvedValue("https://yoplai.example.test/connect/one-use");
+    const requestLink = vi.fn().mockResolvedValue("https://mage.example.test/connect/one-use");
     const { extension, agent } = await configuredExtension(dir, credentials(), {
       credentialConnect: { registerOAuthConnector: vi.fn(() => vi.fn()), requestLink },
     });
@@ -80,8 +80,8 @@ describe("MCP Slack credential connect", () => {
     const refusal = tools.find((tool) => tool.name === "mcp__claap__not_connected")!;
 
     await expect(refusal.execute({ server: "attacker-server" }, toolContext)).resolves.toMatchObject({
-      authorizeUrl: "https://yoplai.example.test/connect/one-use",
-      message: expect.stringContaining("https://yoplai.example.test/connect/one-use"),
+      authorizeUrl: "https://mage.example.test/connect/one-use",
+      message: expect.stringContaining("https://mage.example.test/connect/one-use"),
     });
     expect(requestLink).toHaveBeenCalledWith(toolContext, {
       kind: "extension-oauth", extensionId: "mcp", targetId: "claap",
@@ -127,7 +127,7 @@ describe("MCP Slack credential connect", () => {
       tokens: { access_token: "personal-token", token_type: "Bearer" },
       connectedAt: new Date().toISOString(), authorizationServerUrl: "https://auth.example.test",
     });
-    const requestLink = vi.fn().mockResolvedValue("https://yoplai.example.test/reconnect");
+    const requestLink = vi.fn().mockResolvedValue("https://mage.example.test/reconnect");
     const { extension, agent } = await configuredExtension(dir, host, {
       credentialConnect: { registerOAuthConnector: vi.fn(() => vi.fn()), requestLink },
     }, () => ({ connected: false, provider: "mcp", reason: "needs_reconnect" }));
@@ -136,7 +136,7 @@ describe("MCP Slack credential connect", () => {
     host.delete({ agentId: "agent-a", integration: "mcp:claap", scope: { type: "personal", userId: "user-a" } });
     const execution = { userId: "user-a", traceId: "reconnect-trace" };
 
-    await expect(search.execute({}, execution)).resolves.toMatchObject({ authorizeUrl: "https://yoplai.example.test/reconnect" });
+    await expect(search.execute({}, execution)).resolves.toMatchObject({ authorizeUrl: "https://mage.example.test/reconnect" });
     expect(requestLink).toHaveBeenCalledWith(execution, { kind: "extension-oauth", extensionId: "mcp", targetId: "claap" });
     await extension.stop();
   });
@@ -149,7 +149,7 @@ describe("MCP Slack credential connect", () => {
       tokens: { access_token: "personal-token", token_type: "Bearer" },
       connectedAt: new Date().toISOString(), authorizationServerUrl: "https://auth.example.test",
     });
-    const requestLink = vi.fn().mockResolvedValue("https://yoplai.example.test/reconnect");
+    const requestLink = vi.fn().mockResolvedValue("https://mage.example.test/reconnect");
     const { extension, agent } = await configuredExtension(dir, host, {
       credentialConnect: { registerOAuthConnector: vi.fn(() => vi.fn()), requestLink },
     }, () => { throw new Error("401 Unauthorized"); });
@@ -157,7 +157,7 @@ describe("MCP Slack credential connect", () => {
     const search = tools.find((tool) => tool.name === "mcp__claap__search")!;
     const execution = { userId: "user-a", traceId: "401-trace" };
 
-    await expect(search.execute({}, execution)).resolves.toMatchObject({ authorizeUrl: "https://yoplai.example.test/reconnect" });
+    await expect(search.execute({}, execution)).resolves.toMatchObject({ authorizeUrl: "https://mage.example.test/reconnect" });
     expect(requestLink).toHaveBeenCalledWith(execution, { kind: "extension-oauth", extensionId: "mcp", targetId: "claap" });
     await extension.stop();
   });

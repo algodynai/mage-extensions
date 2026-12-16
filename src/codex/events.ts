@@ -45,8 +45,8 @@ function describeTool(item: ToolItem) {
         isError: item.status !== "completed" || item.success === false,
       };
     case "mcpToolCall":
-      // The gateway owns Yoplai tool events because it assigns those call IDs.
-      if (item.server === "yoplai") return;
+      // The gateway owns Mage tool events because it assigns those call IDs.
+      if (item.server === "mage") return;
       return {
         name: `${item.server}__${item.tool}`, args: item.arguments,
         content: item.error?.message ?? textBlocks(item.result?.content, "text"),
