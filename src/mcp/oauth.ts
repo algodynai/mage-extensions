@@ -302,7 +302,7 @@ export class McpOAuthStore {
   }
 
   private async reachableClientMetadataUrl(): Promise<string | undefined> {
-    const mode = process.env.YOPLAI_MCP_OAUTH_CIMD;
+    const mode = process.env.MAGE_MCP_OAUTH_CIMD;
     if (!this.clientMetadataUrl || mode === "off") return undefined;
     if (mode === "on") return this.clientMetadataUrl;
     const { hostname } = new URL(this.redirectUri);

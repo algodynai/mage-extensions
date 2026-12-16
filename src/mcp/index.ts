@@ -67,8 +67,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function returnPath(value: unknown): string | undefined {
   if (typeof value !== "string" || /[\p{Cc}\\]/u.test(value)) return undefined;
   try {
-    const url = new URL(value, "https://yoplai.invalid");
-    return url.origin === "https://yoplai.invalid" && !url.pathname.startsWith("//") ? `${url.pathname}${url.search}${url.hash}` : undefined;
+    const url = new URL(value, "https://mage.invalid");
+    return url.origin === "https://mage.invalid" && !url.pathname.startsWith("//") ? `${url.pathname}${url.search}${url.hash}` : undefined;
   } catch { return undefined; }
 }
 
@@ -176,7 +176,7 @@ function validateEditedHttpServer(submitted: unknown, original: Record<string, u
   if (!parsed.success) throw new Error(parsed.error.issues.map((issue) => `${issue.path.join(".") || "config"}: ${issue.message}`).join("; "));
   const url = new URL(parsed.data.url);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("url must be HTTP or HTTPS without embedded credentials");
-  if (original.yoplaiManaged === true) next.yoplaiManaged = true;
+  if (original.mageManaged === true) next.mageManaged = true;
   for (const field of ["displayName", "description"]) if (!(field in next) && typeof original[field] === "string") next[field] = original[field];
   return next;
 }
@@ -186,7 +186,7 @@ function saveLabel(filePath: string, name: string, label: { title?: string; desc
   try {
     const root = readRawConfig(filePath);
     const entry = isRecord(root.mcpServers) ? root.mcpServers[name] : undefined;
-    if (!isRecord(entry) || entry.yoplaiManaged !== true || "displayName" in entry || "description" in entry) return;
+    if (!isRecord(entry) || entry.mageManaged !== true || "displayName" in entry || "description" in entry) return;
     if (label.title) entry.displayName = label.title;
     if (label.description) entry.description = label.description;
     writeRawConfig(filePath, root);
@@ -213,7 +213,7 @@ function saveServerIcon(filePath: string, name: string, icon: string, shared = f
   try {
     const root = readRawConfig(filePath);
     const entry = isRecord(root.mcpServers) ? root.mcpServers[name] : undefined;
-    if (!isRecord(entry) || (!shared && entry.yoplaiManaged !== true) || entry.serverIcon === icon) return undefined;
+    if (!isRecord(entry) || (!shared && entry.mageManaged !== true) || entry.serverIcon === icon) return undefined;
     entry.serverIcon = icon;
     writeRawConfig(filePath, root);
     return undefined;
@@ -226,8 +226,6 @@ function extensionHub(agentId: string): string {
   return `/agents/${encodeURIComponent(agentId)}/edit`;
 }
 
-let warnedLegacyHomeEnv = false;
-
 function trimValue(value: string | undefined): string | undefined {
   const next = value?.trim();
   return next ? next : undefined;
@@ -237,12 +235,7 @@ function resolveInterpolationEnv(
   agentDir: string,
   rootConfig: { env?: Record<string, string> }
 ): Record<string, string> {
-  const legacyHomeDir = trimValue(process.env.AIHUB_HOME);
-  const homeDir = trimValue(process.env.YOPLAI_HOME) ?? legacyHomeDir;
-  if (!trimValue(process.env.YOPLAI_HOME) && legacyHomeDir && !warnedLegacyHomeEnv) {
-    warnedLegacyHomeEnv = true;
-    console.warn("[mcp] AIHUB_HOME is deprecated; set YOPLAI_HOME instead.");
-  }
+  const homeDir = trimValue(process.env.MAGE_HOME);
   return {
     ...processEnvRecord(),
     ...(rootConfig.env ?? {}),
@@ -426,7 +419,7 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
     const rawPath = shared ? catalogPath() : config?.path;
     const raw = rawPath && fs.existsSync(rawPath) ? readRawConfig(rawPath) : undefined;
     const rawServer = isRecord(raw?.mcpServers) ? raw.mcpServers[server.name] : undefined;
-    const managed = !shared && isRecord(rawServer) && rawServer.yoplaiManaged === true;
+    const managed = !shared && isRecord(rawServer) && rawServer.mageManaged === true;
     let connected = false;
     let failure: McpServerError | undefined;
     const statusController = mode === "status" ? new AbortController() : undefined;
@@ -435,7 +428,7 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
     let reportedIcon: string | undefined;
     let iconSaveError: string | undefined;
     const rawText = (field: string) => isRecord(rawServer) && typeof rawServer[field] === "string" && rawServer[field].trim() ? rawServer[field].trim() : undefined;
-    // Optional yoplai-only fields on any server entry (stdio too); MCP clients ignore unknown keys.
+    // Optional mage-only fields on any server entry (stdio too); MCP clients ignore unknown keys.
     const known = server.type === "http" ? knownServer(server.url) : undefined;
     const selectedShared = !shared && (() => {
       if (!raw?.sharedServers || !Array.isArray(raw.sharedServers) || !raw.sharedServers.includes(server.name)) return false;
@@ -535,12 +528,12 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
 .card{max-width:420px;padding:32px;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.12);text-align:center}
 h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{color:#3c4043;margin:0}</style></head>
 <body><div class="card"><h1>${title}</h1><p>${escapeHtml(message)}</p>
-<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>window.opener?.postMessage({type:"yoplai-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*")</script>`;
+<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>window.opener?.postMessage({type:"mage-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*")</script>`;
   }
 
   function oauthResult(c: RouteContext, flow: PendingOAuthFlow | undefined, success: boolean, message: string): unknown {
     if (flow?.returnTo) {
-      const url = new URL(flow.returnTo, "https://yoplai.invalid");
+      const url = new URL(flow.returnTo, "https://mage.invalid");
       url.searchParams.set("oauth", success ? "connected" : "error");
       url.searchParams.set("oauth_scope", flow.scope.type);
       if (!success) url.searchParams.set("oauth_error", message);
@@ -862,7 +855,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       return (Array.isArray(role) ? role : [role]).includes("superadmin");
     }
     const capText = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : undefined;
-    /** Sets or clears (empty) only the yoplai label fields present in `input`. */
+    /** Sets or clears (empty) only the mage label fields present in `input`. */
     function applyLabel(entry: Record<string, unknown>, input: Record<string, unknown>): void {
       for (const [field, max] of [["displayName", 100], ["description", 500]] as const) {
         if (!(field in input)) continue;
@@ -1002,7 +995,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
             const root = readRawConfig(config.path);
             const servers = root.mcpServers as Record<string, unknown>;
             if (Object.hasOwn(servers, name) || Object.hasOwn(catalogServers(), name) || Object.values(servers).some((entry) => isRecord(entry) && typeof entry.url === "string" && sameServerUrl(entry.url, url))) throw new Error("This MCP server has already been added.");
-            const entry: Record<string, unknown> = { url: server.url, yoplaiManaged: true, oauth: { clientId: chosen.clientId } };
+            const entry: Record<string, unknown> = { url: server.url, mageManaged: true, oauth: { clientId: chosen.clientId } };
             const write = () => { servers[name] = entry; writeRawConfig(config.path, root); };
             if (chosen.clientSecret) {
               const envName = deriveSecretEnvName(name, servers);
@@ -1020,7 +1013,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
           const root = readRawConfig(config.path);
           const servers = root.mcpServers as Record<string, unknown>;
           if (Object.hasOwn(servers, name)) throw new Error("MCP server name collision; retry adding the server");
-          servers[name] = { url: server.url, yoplaiManaged: true };
+          servers[name] = { url: server.url, mageManaged: true };
           writeRawConfig(config.path, root);
         });
         await resetManagers(agentId);

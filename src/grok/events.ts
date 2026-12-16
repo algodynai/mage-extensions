@@ -72,8 +72,8 @@ export class GrokTurn {
     if (!id || this.bridgedCalls.has(id)) return;
     if (update.sessionUpdate === "tool_call" && !this.tools.has(id)) {
       this.toolSinceText = true;
-      // Grok wraps MCP calls in use_tool. The gateway already streams calls to the Yoplai server.
-      if (mcpInputSchema.safeParse(update.rawInput).data?.tool_name.startsWith("yoplai__")) {
+      // Grok wraps MCP calls in use_tool. The gateway already streams calls to the Mage server.
+      if (mcpInputSchema.safeParse(update.rawInput).data?.tool_name.startsWith("mage__")) {
         this.bridgedCalls.add(id);
         return;
       }

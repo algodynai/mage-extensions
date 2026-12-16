@@ -12,7 +12,7 @@ let dir: string;
 let binary: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "yoplai-grok-test-"));
+  dir = await mkdtemp(join(tmpdir(), "mage-grok-test-"));
   binary = join(dir, "grok");
   vi.stubEnv("XAI_API_KEY", undefined);
 });
@@ -181,19 +181,19 @@ test("replays real Grok updates, omits bridged calls and returns the last messag
   params.context = { room: "examples" };
   expect(await runtime.run(params)).toEqual({ text: "PINEAPPLE COVE | MCP BEACON | AZURE BEACON" });
   expect(events.flatMap((event) => event.type === "text" ? [event.data] : []).join("")).toBe(
-    "I'll read `sample.txt` and look up the yoplai beacon tool schema so I can call it once.PINEAPPLE COVE | MCP BEACON | AZURE BEACON",
+    "I'll read `sample.txt` and look up the mage beacon tool schema so I can call it once.PINEAPPLE COVE | MCP BEACON | AZURE BEACON",
   );
   expect(events.flatMap((event) => event.type === "thinking" ? [event.data] : []).join("")).toBe(
-    "I will read sample.txt, call the yoplai beacon tool, and reply with the file value, the beacon, and the rules marker.",
+    "I will read sample.txt, call the mage beacon tool, and reply with the file value, the beacon, and the rules marker.",
   );
   expect(events.filter(({ type }) => type !== "text" && type !== "thinking")).toEqual([
     { type: "tool_start", toolName: "read_file" },
     { type: "tool_call", id: "tool-1", name: "read_file", arguments: { target_file: "sample.txt" } },
     { type: "tool_start", toolName: "search_tool" },
-    { type: "tool_call", id: "tool-2", name: "search_tool", arguments: { query: "yoplai beacon" } },
+    { type: "tool_call", id: "tool-2", name: "search_tool", arguments: { query: "mage beacon" } },
     { type: "tool_end", toolName: "search_tool", isError: false },
     { type: "tool_result", id: "tool-2", name: "search_tool", isError: false,
-      content: '{"results":[{"server":"yoplai","tools":[{"tool_name":"yoplai__beacon"}]}]}' },
+      content: '{"results":[{"server":"mage","tools":[{"tool_name":"mage__beacon"}]}]}' },
     { type: "tool_end", toolName: "read_file", isError: false },
     { type: "tool_result", id: "tool-1", name: "read_file", isError: false, content: "1→PINEAPPLE COVE\n" },
   ]);
@@ -202,9 +202,9 @@ test("replays real Grok updates, omits bridged calls and returns the last messag
     { type: "user", text: "Say hello.", attachments: undefined },
     { type: "system_prompt", text: "System instructions" },
     { type: "system_context", context: { room: "examples" }, rendered: "Test channel" },
-    { type: "tool_call", id: "tool-2", name: "search_tool", args: { variant: "search_tool", query: "yoplai beacon", limit: null } },
+    { type: "tool_call", id: "tool-2", name: "search_tool", args: { variant: "search_tool", query: "mage beacon", limit: null } },
     { type: "tool_result", id: "tool-2", name: "search_tool", isError: false,
-      content: '{"results":[{"server":"yoplai","tools":[{"tool_name":"yoplai__beacon"}]}]}' },
+      content: '{"results":[{"server":"mage","tools":[{"tool_name":"mage__beacon"}]}]}' },
     { type: "tool_call", id: "tool-1", name: "read_file", args: { variant: "read_file", target_file: "/example/workspace/sample.txt" } },
     { type: "tool_result", id: "tool-1", name: "read_file", isError: false, content: "1→PINEAPPLE COVE\n" },
     { type: "meta", provider: "grok", model: "grok-4.7", stopReason: "end_turn" },
@@ -409,7 +409,7 @@ test("terminates a hung cached sign-in at the deadline", async () => {
   }
 });
 
-test("passes Yoplai tools and files to Grok and answers a permission request without exposing the token", async () => {
+test("passes Mage tools and files to Grok and answers a permission request without exposing the token", async () => {
   await fakeGrok(`
     if (method === "session/prompt") {
       promptId = id;
@@ -438,7 +438,7 @@ test("passes Yoplai tools and files to Grok and answers a permission request wit
   expect(packets.find(({ method }) => method === "session/new")?.params).toEqual({
     cwd: dir, _meta: { rules: "System instructions" },
     mcpServers: [{
-      type: "http", name: "yoplai", url: "http://127.0.0.1:1234/mcp",
+      type: "http", name: "mage", url: "http://127.0.0.1:1234/mcp",
       headers: [{ name: "Authorization", value: "Bearer example-bearer" }],
     }],
   });

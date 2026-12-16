@@ -1,6 +1,6 @@
-# Yoplai Tool Extensions
+# Mage Tool Extensions
 
-Self-contained agent tool packages for external APIs, used with [Yoplai](https://github.com/algodyn/yoplai).
+Self-contained agent tool packages for external APIs, used with [Mage](https://github.com/algodyn/yoplai).
 
 ## OAuth providers
 
@@ -10,7 +10,7 @@ Descriptors may set `tokenRequestFormat: "json"` for providers (e.g. Notion) who
 
 ## Extension catalog
 
-The source directory names the manual build directory in `dist/`. The extension ID names the release bundle and the key under `extensions` in Yoplai configuration.
+The source directory names the manual build directory in `dist/`. The extension ID names the release bundle and the key under `extensions` in Mage configuration.
 
 | Source directory | Extension ID | Purpose | Required setup |
 | --- | --- | --- | --- |
@@ -40,13 +40,13 @@ The source directory names the manual build directory in `dist/`. The extension 
 | [`pipedrive`](src/pipedrive/README.md) | `pipedrive` | Pipedrive CRM reads and custom-field normalization; confirmed record writes are opt-in (`allowWrite`) | Company domain and API token |
 | `zendesk` | `zendesk` | Zendesk ticket listing, search, comments, triage, internal notes, and Help Center article discovery, drafts, revisions, image attachments, publishing, and draft archiving | OAuth (`oauth.providers.zendesk`, default; reconnect for Help Center scopes) or subdomain, email, and API key |
 
-In multi-user Yoplai, credentials can be personal or shared: each user can add their own API token or Google connection (**Just me**, used only for their requests), and admins set the shared fallback (**Whole team**). Requests use the requester's own credentials first, then the team's.
+In multi-user Mage, credentials can be personal or shared: each user can add their own API token or Google connection (**Just me**, used only for their requests), and admins set the shared fallback (**Whole team**). Requests use the requester's own credentials first, then the team's.
 
-Extension-specific operational documentation stays beside the owning slice or under `docs/specs/`. The authoritative host extension contract is maintained in the Yoplai repository rather than copied here.
+Extension-specific operational documentation stays beside the owning slice or under `docs/specs/`. The authoritative host extension contract is maintained in the Mage repository rather than copied here.
 
 ### Release assets
 
-On each push to `main`, the release workflow builds and tests the extensions before it publishes the archives, icons, and catalog. Yoplai reads [`catalog.json`](https://github.com/tobalsan/yoplai-extensions/releases/latest/download/catalog.json) from the latest release. Each archive URL includes its release tag.
+On each push to `main`, the release workflow builds and tests the extensions before it publishes the archives, icons, and catalog. Mage reads [`catalog.json`](https://github.com/tobalsan/yoplai-extensions/releases/latest/download/catalog.json) from the latest release. Each archive URL includes its release tag.
 
 When an extension changes version, update `src/<folder>/extension.json`. Use `catalog: false` to keep an archive out of the catalog. Interview stays out of the catalog because it needs gateway hooks that its version field does not describe.
 
@@ -69,23 +69,15 @@ multi-user mode, only a superadmin on the selected gateway can use the catalog.
 An ordinary admin cannot use it. Use the symlink method for manual installs and
 development.
 
-Build and symlink (or copy) individual built extension directories into `$YOPLAI_HOME/extensions` (`~/.yoplai/extensions` by default), or set `extensionsPath` in `yoplai.json`. `pnpm build` generates the ignored `dist/` tree and copies each available slice icon into its built directory; edit `src/`, not `dist/`.
-
-A pre-rename install under `~/.aihub` still works, with a one-time deprecation warning, but the two kinds of fallback trigger differently:
-
-- `YOPLAI_HOME` env var, falling back to `AIHUB_HOME` **when `YOPLAI_HOME` isn't set** (`src/mcp/index.ts`)
-- `YOPLAI_WORKSPACE_DIR` env var, falling back to `AIHUB_WORKSPACE_DIR` **when `YOPLAI_WORKSPACE_DIR` isn't set** (`src/pipedrive/field-registry.ts`)
-- On-disk default state paths under `~/.local/state/yoplai/extensions/...`, read from the legacy `~/.local/state/aihub/extensions/...` file only **when the new file doesn't exist yet**, for the pipedrive field-registry cache. Every write goes to the new path, so the legacy file goes inert after the first write; it can be deleted once the new file exists.
-
-New installs should use `~/.yoplai` / `YOPLAI_*`.
+Build and symlink (or copy) individual built extension directories into `$MAGE_HOME/extensions` (`~/.mage/extensions` by default), or set `extensionsPath` in `mage.json`. `pnpm build` generates the ignored `dist/` tree and copies each available slice icon into its built directory; edit `src/`, not `dist/`.
 
 ```bash
 pnpm install
-GATEWAY_ROOT=/path/to/yoplai/apps/gateway pnpm build
-mkdir -p ~/.yoplai/extensions
-ln -sfn "$PWD/dist/hiveage" ~/.yoplai/extensions/hiveage
-ln -sfn "$PWD/dist/pipedrive" ~/.yoplai/extensions/pipedrive
-ln -sfn "$PWD/dist/pennylane" ~/.yoplai/extensions/pennylane
+GATEWAY_ROOT=/path/to/mage/apps/gateway pnpm build
+mkdir -p ~/.mage/extensions
+ln -sfn "$PWD/dist/hiveage" ~/.mage/extensions/hiveage
+ln -sfn "$PWD/dist/pipedrive" ~/.mage/extensions/pipedrive
+ln -sfn "$PWD/dist/pennylane" ~/.mage/extensions/pennylane
 ```
 
 ### PDF.js compatibility
@@ -111,9 +103,9 @@ variable, the build fails. After deployment, restart the gateway to load the
 aligned dependencies, then verify Drive and `extract_document` PDF reads in
 both orders across fresh gateway lifetimes.
 
-Yoplai v3 keeps agent config in each agent workspace. Root `yoplai.json` only discovers agent folders and can hold shared extension defaults.
+Mage v3 keeps agent config in each agent workspace. Root `mage.json` only discovers agent folders and can hold shared extension defaults.
 
-`~/.yoplai/yoplai.json`:
+`~/.mage/mage.json`:
 
 ```json
 {
@@ -124,7 +116,7 @@ Yoplai v3 keeps agent config in each agent workspace. Root `yoplai.json` only di
 
 Configure extension access in the agent folder's `agent.yaml`. Presence under `extensions` opts the agent in; `enabled: true` is optional.
 
-`~/.yoplai/agents/sales-admin/agent.yaml`:
+`~/.mage/agents/sales-admin/agent.yaml`:
 
 ```yaml
 id: sales-admin
@@ -144,7 +136,7 @@ extensions:
 
 Agent-local `.env` files next to `agent.yaml` can provide those variables:
 
-`~/.yoplai/agents/sales-admin/.env`:
+`~/.mage/agents/sales-admin/.env`:
 
 ```bash
 PIPEDRIVE_API_TOKEN=...
@@ -155,7 +147,7 @@ GOOGLE_SERVICE_ACCOUNT_JSON={...}
 
 You can still put shared defaults at the root and override or add secrets per agent.
 
-`~/.yoplai/yoplai.json`:
+`~/.mage/mage.json`:
 
 ```json
 {
@@ -172,7 +164,7 @@ You can still put shared defaults at the root and override or add secrets per ag
 }
 ```
 
-`~/.yoplai/agents/billing/agent.yaml`:
+`~/.mage/agents/billing/agent.yaml`:
 
 ```yaml
 id: billing
@@ -194,3 +186,19 @@ extensions:
   pipedrive:
     enabled: false
 ```
+
+## Upgrading from Yoplai
+
+1. Run a Mage gateway first. Then update the extensions by pulling the checkout or applying the catalog updates.
+2. In every agent `mcp.json`, replace `"yoplaiManaged"` with `"mageManaged"`. Substitute your agents directory in this command:
+
+   ```sh
+   perl -pi -e 's/"yoplaiManaged"/"mageManaged"/g' "<agents dir>"/*/mcp.json
+   ```
+
+3. If `~/.local/state/yoplai/extensions/pipedrive` exists, move it to `~/.local/state/mage/extensions/pipedrive`.
+4. In your `.env` and service environment, rename any settings you use: `YOPLAI_HOME` to `MAGE_HOME`, `YOPLAI_WORKSPACE_DIR` to `MAGE_WORKSPACE_DIR`, and `YOPLAI_MCP_OAUTH_CIMD` to `MAGE_MCP_OAUTH_CIMD`.
+
+Apply the extensions update and the `mcp.json` rename together. While only one
+change is in place, UI-added servers appear read-only and the extension stops
+saving their reported names and icons. Credentials and server entries are preserved.

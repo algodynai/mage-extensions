@@ -95,7 +95,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         }
         if (!supported) return undefined;
         // A signed-out `agy` may start Google sign-in through `open`, `xdg-open` or $BROWSER; fail those silently.
-        const scratch = await mkdtemp(join(tmpdir(), "yoplai-antigravity-usage-"));
+        const scratch = await mkdtemp(join(tmpdir(), "mage-antigravity-usage-"));
         try {
           const stubs = join(scratch, "bin");
           const cwd = join(scratch, "cwd");
@@ -119,7 +119,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "yoplai-antigravity-models-"));
+        const cwd = await mkdtemp(join(tmpdir(), "mage-antigravity-models-"));
         try {
           signal.throwIfAborted();
           const client = startAcp(binary, { cwd, args: acpArgs });
@@ -161,8 +161,8 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       if (params.nudge) input += `\n\n${params.nudge}`;
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
-      // The gateway's MCP bridge emits the Yoplai tool activity and views.
-      const turn = new AcpTurn(params, (name) => !name.startsWith("mcp_yoplai_"));
+      // The gateway's MCP bridge emits the Mage tool activity and views.
+      const turn = new AcpTurn(params, (name) => !name.startsWith("mcp_mage_"));
       turn.history({ type: "user", text: params.message, attachments: params.attachments });
       turn.history({ type: "system_prompt", text });
       if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
@@ -199,7 +199,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         const sessionParams = {
           cwd,
           mcpServers: mcp ? [{
-            type: "http", name: "yoplai", url: mcp.url,
+            type: "http", name: "mage", url: mcp.url,
             headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
           }] : [],
           _meta: { antigravity: { systemPrompt: { append: text } } },

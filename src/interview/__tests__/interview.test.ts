@@ -51,6 +51,17 @@ async function submitForm(app: Hono, link: string) {
   return app.request(`${pathname}/submit`, { method: "POST", body: JSON.stringify({ token, answers }) });
 }
 
+test("renders the dark form when the Mage theme cookie is dark", async () => {
+  const h = await setup();
+  const opened = await h.ask();
+  const response = await h.app.request(new URL(opened.link).pathname, {
+    headers: { cookie: "session=fixture; mage-theme=dark; other=fixture" },
+  });
+
+  expect(response.status).toBe(200);
+  expect(await response.text()).toMatch(/<html[^>]*data-theme="dark"/);
+});
+
 test.each([
   ["durable-main", "main"],
   ["thread:private-release", { threadId: "private-release" }],

@@ -30,7 +30,7 @@ const EMAIL = /[^\s@"'<>(),;:]+@[^\s@"'<>(),;:]+\.[^\s@"'<>(),;:]+/;
 const MAX_LABEL = 200;
 
 const connectSession: AccountSessionFactory = async (url, accessToken, signal) => {
-  const client = new Client({ name: "yoplai-account-lookup", version: "1.0.0" });
+  const client = new Client({ name: "mage-account-lookup", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${accessToken}` }, signal, redirect: "error" } });
   try { await client.connect(transport); } catch (error) { await transport.close().catch(() => undefined); throw error; }
   return client as unknown as AccountSession;

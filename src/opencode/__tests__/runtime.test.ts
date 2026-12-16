@@ -11,7 +11,7 @@ let dir: string;
 let binary: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "yoplai-opencode-test-"));
+  dir = await mkdtemp(join(tmpdir(), "mage-opencode-test-"));
   binary = join(dir, "opencode");
 });
 
@@ -244,13 +244,13 @@ test("uses the chosen model and the effort options advertised after selecting it
   ]);
 });
 
-test("uses a private prompt file and configures direct Yoplai tools for new and resumed sessions", async () => {
+test("uses a private prompt file and configures direct Mage tools for new and resumed sessions", async () => {
   await fakeOpenCode(`
     if (method === "session/new" || method === "session/resume") {
       const config = process.env.OPENCODE_CONFIG_CONTENT;
       const [path] = JSON.parse(config).instructions;
       fs.writeFileSync(method.split("/")[1] + ".json", JSON.stringify({
-        config, token: process.env.YOPLAI_MCP_TOKEN,
+        config, token: process.env.MAGE_MCP_TOKEN,
         path, bytes: fs.statSync(path).size, mode: fs.statSync(path).mode & 0o777,
         suffix: fs.readFileSync(path, "utf8").slice(-16),
       }));
@@ -275,9 +275,9 @@ test("uses a private prompt file and configures direct Yoplai tools for new and 
     expect(JSON.parse(prompt.config)).toEqual({
       instructions: [prompt.path],
       permissions: [{ action: "subagent", resource: "*", effect: "deny" }],
-      mcp: { servers: { yoplai: {
+      mcp: { servers: { mage: {
         type: "remote", url: "http://127.0.0.1:1234/mcp",
-        headers: { Authorization: "Bearer {env:YOPLAI_MCP_TOKEN}" }, codemode: false,
+        headers: { Authorization: "Bearer {env:MAGE_MCP_TOKEN}" }, codemode: false,
       } } },
     });
     await expect(readFile(prompt.path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
@@ -300,7 +300,7 @@ test("uses a private prompt file and configures direct Yoplai tools for new and 
 test("keeps bridge calls in history without duplicating their stream events", async () => {
   await fakeOpenCode(`
     if (method === "session/prompt") {
-      update({ sessionUpdate: "tool_call", toolCallId: "delegate", name: "yoplai_subagent", status: "pending", rawInput: {} });
+      update({ sessionUpdate: "tool_call", toolCallId: "delegate", name: "mage_subagent", status: "pending", rawInput: {} });
       update({ sessionUpdate: "tool_call_update", toolCallId: "delegate", status: "in_progress", rawInput: { action: "start", label: "Example" } });
       update({ sessionUpdate: "tool_call_update", toolCallId: "delegate", status: "completed",
         content: [{ type: "content", content: { type: "text", text: "Started" } }],
@@ -315,8 +315,8 @@ test("keeps bridge calls in history without duplicating their stream events", as
   expect(await runtime.run(params)).toEqual({ text: "Delegated." });
   expect(events).toEqual([{ type: "text", data: "Delegated." }]);
   expect(history.filter(({ type }) => type === "tool_call" || type === "tool_result").map(({ timestamp, ...event }) => event)).toEqual([
-    { type: "tool_call", id: "delegate", name: "yoplai_subagent", args: { action: "start", label: "Example" } },
-    { type: "tool_result", id: "delegate", name: "yoplai_subagent", content: "Started", isError: false },
+    { type: "tool_call", id: "delegate", name: "mage_subagent", args: { action: "start", label: "Example" } },
+    { type: "tool_result", id: "delegate", name: "mage_subagent", content: "Started", isError: false },
   ]);
 });
 

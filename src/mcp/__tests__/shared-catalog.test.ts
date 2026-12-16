@@ -169,7 +169,7 @@ describe("shared MCP catalog", () => {
   });
 
   it("sets and clears local labels; manual labels beat serverInfo and the known-host table", async () => {
-    const t = await setup({ "mcp.json": { mcpServers: { cal: { url: "https://calendarmcp.googleapis.com/mcp/v1", yoplaiManaged: true }, tool: { command: "node" } } } });
+    const t = await setup({ "mcp.json": { mcpServers: { cal: { url: "https://calendarmcp.googleapis.com/mcp/v1", mageManaged: true }, tool: { command: "node" } } } });
     const file = path.join(t.agentDir, "mcp.json");
     expect(await t.call("POST /mcp/servers/label", ctx("user", { displayName: "x" }, { agent: "a1", server: "cal" }))).toMatchObject({ status: 403 });
     expect(await t.call("POST /mcp/servers/label", ctx("admin", { displayName: "x" }, { agent: "a1", server: "cal" }))).toMatchObject({ status: 403 });

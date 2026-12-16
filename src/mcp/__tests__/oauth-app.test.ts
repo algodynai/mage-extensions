@@ -134,11 +134,14 @@ describe("adding a server without dynamic client registration", () => {
     expect(await t.exists()).toBe(false);
     expect(t.env!.calls).toEqual([]);
     const done = await t.call("GET /mcp/oauth/callback", { state: stateOf(started.authorizationUrl), code: "code" });
-    expect(done).toMatchObject({ status: 200 });
+    expect(done).toMatchObject({
+      status: 200,
+      body: expect.stringContaining('postMessage({type:"mage-oauth",extension:"mcp",server:"slack",success:true}'),
+    });
     // The SDK sends the secret in the form body or as HTTP Basic, never in the URL.
     const sent = provider.tokenRequests[0]!;
     expect(sent.includes(SECRET) || sent.includes(Buffer.from(`cid-1:${SECRET}`).toString("base64"))).toBe(true);
-    expect((await t.disk()).mcpServers.slack).toEqual({ url: SERVER, yoplaiManaged: true, oauth: { clientId: "cid-1", clientSecret: "${MCP_SLACK_CLIENT_SECRET}" } });
+    expect((await t.disk()).mcpServers.slack).toEqual({ url: SERVER, mageManaged: true, oauth: { clientId: "cid-1", clientSecret: "${MCP_SLACK_CLIENT_SECRET}" } });
     expect(await t.disk().then((d) => JSON.stringify(d))).not.toContain(SECRET);
     expect(await t.env!.read()).toEqual({ MCP_SLACK_CLIENT_SECRET: SECRET });
     expect(t.env!.calls).toEqual([{ set: { MCP_SLACK_CLIENT_SECRET: SECRET } }]);
@@ -157,7 +160,7 @@ describe("adding a server without dynamic client registration", () => {
     const t = await setup({ env: false });
     const started = await add(t, { oauth: { clientId: "cid-1", clientSecret: "" } });
     await t.call("GET /mcp/oauth/callback", { state: stateOf(started.authorizationUrl), code: "code" });
-    expect((await t.disk()).mcpServers.slack).toEqual({ url: SERVER, yoplaiManaged: true, oauth: { clientId: "cid-1" } });
+    expect((await t.disk()).mcpServers.slack).toEqual({ url: SERVER, mageManaged: true, oauth: { clientId: "cid-1" } });
     await t.cleanup();
   });
 
@@ -202,7 +205,7 @@ describe("adding a server without dynamic client registration", () => {
     expect(await t.exists()).toBe(false);
     const plain = await add(t, { credentialScope: "personal" });
     expect(plain.authorizationUrl).toBeUndefined();
-    expect((await t.disk()).mcpServers.slack).toEqual({ url: SERVER, yoplaiManaged: true });
+    expect((await t.disk()).mcpServers.slack).toEqual({ url: SERVER, mageManaged: true });
     await t.cleanup();
   });
 });
@@ -322,7 +325,7 @@ describe("failed sign-ins", () => {
 });
 
 describe("secret storage on the server page", () => {
-  const entry = (secret?: string) => ({ url: SERVER, yoplaiManaged: true, oauth: { clientId: "cid-1", ...(secret ? { clientSecret: secret } : {}), scopes: ["chat:write"] } });
+  const entry = (secret?: string) => ({ url: SERVER, mageManaged: true, oauth: { clientId: "cid-1", ...(secret ? { clientSecret: secret } : {}), scopes: ["chat:write"] } });
   const save = (t: Awaited<ReturnType<typeof setup>>, oauth: Record<string, unknown> | undefined, name = "slack") => t.call("POST /mcp/servers/config", { server: name }, { config: { url: SERVER, ...(oauth ? { oauth } : {}) } });
 
   it("shows the mask and the redirect URL and never the secret", async () => {

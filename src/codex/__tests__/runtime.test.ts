@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 async function setup(scenario: Record<string, unknown> = {}) {
-  const workspaceDir = await mkdtemp(join(tmpdir(), "yoplai-codex-test-"));
+  const workspaceDir = await mkdtemp(join(tmpdir(), "mage-codex-test-"));
   directories.push(workspaceDir);
   const path = join(workspaceDir, "codex");
   await copyFile(new URL("./fake-codex.cjs", import.meta.url), path);
@@ -57,7 +57,7 @@ test("passes report-back context to a nested Codex command but not model listing
     token: "synthetic-token",
     resolveTool: () => undefined,
   });
-  await runtime.run({ ...params, env: { ...reportBack.env, YOPLAI_MCP_TOKEN: undefined } });
+  await runtime.run({ ...params, env: { ...reportBack.env, MAGE_MCP_TOKEN: undefined } });
   await reportBack.expectNestedEnv();
   const [processInfo] = await calls(params.workspaceDir);
   expect(processInfo.hasToken).toBe(true);
@@ -116,7 +116,7 @@ test("resumes a saved native thread and sends the current instructions and turn 
   const requests = await calls(params.workspaceDir);
   expect(requests.find((entry) => entry.method === "thread/start").params).toEqual({
     cwd: params.workspaceDir, approvalPolicy: "never", sandbox: "danger-full-access",
-    developerInstructions: "Synthetic instructions", serviceName: "yoplai",
+    developerInstructions: "Synthetic instructions", serviceName: "mage",
   });
   expect(requests.find((entry) => entry.method === "thread/resume")?.params).toEqual({
     threadId: "thread-fixture", cwd: params.workspaceDir, model: "invented-override",
@@ -168,11 +168,11 @@ test("Stop interrupts Codex and retains the accepted thread for the next turn", 
   expect(() => process.kill(-requests[0].pid, 0)).toThrow(/ESRCH/);
 }, 10_000);
 
-test("uses a turn-scoped MCP bearer through the environment and lets the bridge own Yoplai events", async () => {
-  const yoplaiItem = { type: "mcpToolCall", id: "yoplai-1", server: "yoplai", tool: "send_file", arguments: { path: "/example.txt" } };
+test("uses a turn-scoped MCP bearer through the environment and lets the bridge own Mage events", async () => {
+  const mageItem = { type: "mcpToolCall", id: "mage-1", server: "mage", tool: "send_file", arguments: { path: "/example.txt" } };
   const otherItem = { type: "mcpToolCall", id: "notes-1", server: "notes", tool: "lookup", arguments: { key: "example" } };
   const { runtime, params, stream, history } = await setup({
-    events: [yoplaiItem, otherItem].flatMap((item) => [
+    events: [mageItem, otherItem].flatMap((item) => [
       { method: "item/started", params: { item } },
       { method: "item/completed", params: { item: { ...item, status: "completed", result: { content: [{ type: "text", text: "Found" }] } } } },
     ]),
@@ -187,8 +187,8 @@ test("uses a turn-scoped MCP bearer through the environment and lets the bridge 
   const [processInfo] = await calls(params.workspaceDir);
   expect(processInfo).toMatchObject({ cwd: await realpath(params.workspaceDir), hasToken: true });
   expect(processInfo.argv).toEqual([
-    "-c", 'mcp_servers.yoplai.url="http://127.0.0.1:29999/mcp"',
-    "-c", 'mcp_servers.yoplai.bearer_token_env_var="YOPLAI_MCP_TOKEN"', "app-server",
+    "-c", 'mcp_servers.mage.url="http://127.0.0.1:29999/mcp"',
+    "-c", 'mcp_servers.mage.bearer_token_env_var="MAGE_MCP_TOKEN"', "app-server",
   ]);
   expect(JSON.stringify(processInfo)).not.toContain(token);
   expect(stream).toEqual([
@@ -341,7 +341,7 @@ test("uses PATH and then the login-shell PATH when the configured path is blank"
   const { path, params } = await setup();
   const workspace = params.workspaceDir;
   const shell = join(workspace, "login-shell");
-  await writeFile(shell, `#!/bin/sh\nprintf '%s' '__YOPLAI_PATH_START__${workspace}:${dirname(process.execPath)}__YOPLAI_PATH_END__'\n`, { mode: 0o700 });
+  await writeFile(shell, `#!/bin/sh\nprintf '%s' '__MAGE_PATH_START__${workspace}:${dirname(process.execPath)}__MAGE_PATH_END__'\n`, { mode: 0o700 });
   const extension = createCodexExtension();
   await extension.start({ getConfig: () => ({ extensions: { codex: { path: "  " } } }) });
   const runtime = extension.getRuntimes()[0];

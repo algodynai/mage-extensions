@@ -129,7 +129,7 @@ export function createPiCliExtension() {
         activeTurns.set(handle, rpc);
         params.onSessionHandle?.(handle);
       }, params.abortSignal);
-      const dir = await mkdtemp(join(tmpdir(), "yoplai-pi-"));
+      const dir = await mkdtemp(join(tmpdir(), "mage-pi-"));
       let result: Awaited<ReturnType<typeof runCli>>;
       try {
         const file = join(dir, "prompt.txt");

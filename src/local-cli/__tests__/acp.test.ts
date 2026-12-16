@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { AcpError, startAcp } from "../acp.js";
 
 test("passes child arguments and preserves JSON-RPC error data", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "yoplai-acp-test-"));
+  const cwd = await mkdtemp(join(tmpdir(), "mage-acp-test-"));
   const path = join(cwd, "agent");
   await writeFile(path, `#!/usr/bin/env node
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {

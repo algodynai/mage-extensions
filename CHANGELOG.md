@@ -34,6 +34,22 @@
 
 ### Changed
 
+- **Breaking (ALG-1005):** Extensions require a Mage gateway. AIHub legacy support has been removed. Upgrade each install as follows:
+
+  1. Run a Mage gateway first. Then update the extensions by pulling the checkout or applying the catalog updates.
+  2. In every agent `mcp.json`, replace `"yoplaiManaged"` with `"mageManaged"`. Substitute your agents directory in this command:
+
+     ```sh
+     perl -pi -e 's/"yoplaiManaged"/"mageManaged"/g' "<agents dir>"/*/mcp.json
+     ```
+
+  3. If `~/.local/state/yoplai/extensions/pipedrive` exists, move it to `~/.local/state/mage/extensions/pipedrive`.
+  4. In your `.env` and service environment, rename any settings you use: `YOPLAI_HOME` to `MAGE_HOME`, `YOPLAI_WORKSPACE_DIR` to `MAGE_WORKSPACE_DIR`, and `YOPLAI_MCP_OAUTH_CIMD` to `MAGE_MCP_OAUTH_CIMD`.
+
+  Apply the extensions update and the `mcp.json` rename together. While only one
+  change is in place, UI-added servers appear read-only and the extension stops
+  saving their reported names and icons. Credentials and server entries are preserved.
+
 - Use the configured platform name for MCP OAuth and remove platform naming from the Google Sheets agent prompt (ALG-1001).
 - Claude Code reports its resolved binary path and treats blank path overrides as absent (ALG-924).
 - MCP cards and the catalog use inline server icons, with cached reads available after restart.

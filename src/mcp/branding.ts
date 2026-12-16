@@ -1,6 +1,6 @@
 export type BrandingConfig = { branding?: { name?: string } };
 
-const DEFAULT_PLATFORM_NAME = "Yoplai";
+const DEFAULT_PLATFORM_NAME = "Mage";
 
 export function platformName(config?: BrandingConfig): string {
   return config?.branding?.name?.trim() || DEFAULT_PLATFORM_NAME;

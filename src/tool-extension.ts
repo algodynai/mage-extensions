@@ -76,7 +76,7 @@ export type ResolvedOAuth =
 /** Host-injected hook context passed to the extension's tool/prompt hooks. */
 export interface ToolExtensionHookContext {
   config: { extensions?: Record<string, unknown> };
-  /** Requesting Yoplai user; selects their personal credential over the team one. */
+  /** Requesting Mage user; selects their personal credential over the team one. */
   userId?: string;
   resolveOAuth?: (
     agent: { id: string },

@@ -111,7 +111,7 @@ describe("MCP server cards and self-service routes", () => {
     const file = path.join(dir, "mcp.json");
     const original = { futureField: { keep: true }, mcpServers: {
       local: { command: "node", args: ["server.js"], env: { TOKEN: "${MCP_TOKEN}" }, future: 7 },
-      docs: { url: "https://docs.example.test/mcp", future: "preserve" },
+      docs: { url: "https://docs.example.test/mcp", future: "preserve", yoplaiManaged: true },
     } };
     await fs.writeFile(file, JSON.stringify(original));
     vi.stubEnv("MCP_TOKEN", "secret");
@@ -349,7 +349,7 @@ describe("MCP server config routes", () => {
     const second = await add(context({ agent: "agent-a" }, { url: "https://mcp.linear.app/sse", credentialScope: "team" }));
     expect([first.server.name, second.server.name]).toEqual(["linear", "linear_2"]);
     expect(first.server.title).toBe("Linear");
-    expect(JSON.parse(await fs.readFile(file, "utf8")).mcpServers.linear).toEqual({ url: "https://mcp.linear.app/mcp", yoplaiManaged: true, displayName: "Linear", description: "Issues and projects" });
+    expect(JSON.parse(await fs.readFile(file, "utf8")).mcpServers.linear).toEqual({ url: "https://mcp.linear.app/mcp", mageManaged: true, displayName: "Linear", description: "Issues and projects" });
     expect(first.server.description).toBe("Issues and projects");
     await extension.stop();
   });
@@ -375,7 +375,7 @@ describe("MCP server config routes", () => {
 
   it("labels known hosted MCP servers that report generic server info", async () => {
     const dir = await dirs.make("mcp-servers-");
-    await fs.writeFile(path.join(dir, "mcp.json"), JSON.stringify({ mcpServers: { calendar: { url: "https://calendarmcp.googleapis.com/mcp/v1", yoplaiManaged: true } } }));
+    await fs.writeFile(path.join(dir, "mcp.json"), JSON.stringify({ mcpServers: { calendar: { url: "https://calendarmcp.googleapis.com/mcp/v1", mageManaged: true } } }));
     vi.stubGlobal("fetch", vi.fn(async (url: string) => new URL(url).hostname === "ssl.gstatic.com"
       ? new Response("GIF89a", { headers: { "content-type": "image/gif" } })
       : { status: 200 }));

@@ -98,7 +98,7 @@ export function createOpenCodeExtension() {
       return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "yoplai-opencode-models-"));
+        const cwd = await mkdtemp(join(tmpdir(), "mage-opencode-models-"));
         try {
           signal.throwIfAborted();
           const acp = startAcp(binary, { cwd, args: ["acp"] });
@@ -140,12 +140,12 @@ export function createOpenCodeExtension() {
       if (params.nudge) input += `\n\n${params.nudge}`;
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
-      const turn = new AcpTurn(params, (name) => !name.startsWith("yoplai_"));
+      const turn = new AcpTurn(params, (name) => !name.startsWith("mage_"));
       turn.history({ type: "user", text: params.message, attachments: params.attachments });
       turn.history({ type: "system_prompt", text });
       if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
       const cwd = params.workspaceDir;
-      const temporaryDir = await mkdtemp(join(tmpdir(), "yoplai-opencode-"));
+      const temporaryDir = await mkdtemp(join(tmpdir(), "mage-opencode-"));
       const handle = {};
       let acp: ReturnType<typeof startAcp> | undefined;
       let diagnostics: Awaited<ReturnType<ReturnType<typeof startAcp>["close"]>> | undefined;
@@ -174,10 +174,10 @@ export function createOpenCodeExtension() {
           ...(mcp ? {
             mcp: {
               servers: {
-                yoplai: {
+                mage: {
                   type: "remote",
                   url: mcp.url,
-                  headers: { Authorization: "Bearer {env:YOPLAI_MCP_TOKEN}" },
+                  headers: { Authorization: "Bearer {env:MAGE_MCP_TOKEN}" },
                   codemode: false,
                 },
               },
@@ -190,7 +190,7 @@ export function createOpenCodeExtension() {
           env: {
             ...params.env,
             OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeConfig),
-            YOPLAI_MCP_TOKEN: mcp?.token,
+            MAGE_MCP_TOKEN: mcp?.token,
           },
           bearerToken: mcp?.token,
           onNotification: (method, data) => turn.accept(method, data),

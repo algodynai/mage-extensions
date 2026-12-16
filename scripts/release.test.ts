@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { list } from "tar";
+import { extract, list } from "tar";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts/release.mjs");
-const metadata = { version: "0.1.0", tagline: "Read a fixture", category: "data", minYoplai: "0.11.0" };
+const metadata = { version: "0.1.0", tagline: "Read a fixture", category: "data", minMage: "0.11.0" };
 let root: string;
 
 function git(...args: string[]) {
@@ -58,6 +58,20 @@ describe("release archives", () => {
     const { output, catalog } = await makeRelease();
     expect(catalog.commit).toBe(git("rev-parse", "--short=7", "HEAD"));
     expect(catalog.extensions.map((entry: { id: string }) => entry.id)).toEqual(["googleDrive", "people_enrich"]);
+    for (const published of catalog.extensions) {
+      expect(published).toHaveProperty("minMage", "0.11.0");
+      expect(Object.keys(published).filter((key) => key.startsWith("min"))).toEqual(["minMage"]);
+      const bundle = join(root, published.id);
+      await mkdir(bundle);
+      await extract({
+        file: join(output, `${published.id}-0.1.0.tgz`),
+        cwd: bundle,
+        filter: (file) => file === "manifest.json",
+      });
+      const manifest = JSON.parse(await readFile(join(bundle, "manifest.json"), "utf8"));
+      expect(manifest).toHaveProperty("minMage", "0.11.0");
+      expect(Object.keys(manifest).filter((key) => key.startsWith("min"))).toEqual(["minMage"]);
+    }
     const entry = catalog.extensions[0];
     const base = `https://github.com/tobalsan/yoplai-extensions/releases/download/${catalog.release}`;
     expect(entry.url).toBe(`${base}/googleDrive-0.1.0.tgz`);

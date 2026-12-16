@@ -5,8 +5,8 @@ import { promisify } from "node:util";
 import type { CliBinary } from "./process.js";
 
 const exec = promisify(execFile);
-const pathStart = "__YOPLAI_PATH_START__";
-const pathEnd = "__YOPLAI_PATH_END__";
+const pathStart = "__MAGE_PATH_START__";
+const pathEnd = "__MAGE_PATH_END__";
 let shellPath: Promise<string | undefined> | undefined;
 
 export function isExecutable(path: string): boolean {

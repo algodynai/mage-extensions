@@ -1,7 +1,7 @@
 {
-  "name": "yoplai-extensions",
+  "name": "mage-extensions",
   "version": "0.1.0",
-  "description": "Yoplai extensions — self-contained agent tools for external APIs",
+  "description": "Mage extensions — self-contained agent tools for external APIs",
   "type": "module",
   "private": true,
   "scripts": {
@@ -10,7 +10,7 @@
     "check:jira": "node scripts/check-jira.mjs"
   },
   "keywords": [
-    "yoplai",
+    "mage",
     "extensions"
   ],
   "author": "algodyn",

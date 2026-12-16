@@ -149,7 +149,7 @@ export async function uploadDriveFile(metadata: { name?: string; mimeType: strin
     }
     return await response.json() as { id: string; name: string; mimeType: string; webViewLink?: string };
   }
-  const boundary = `yoplai-${crypto.randomUUID()}`;
+  const boundary = `mage-${crypto.randomUUID()}`;
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`),
     bytes, Buffer.from(`\r\n--${boundary}--\r\n`),

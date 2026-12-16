@@ -11,7 +11,7 @@ let dir: string;
 let binary: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "yoplai-pi-test-"));
+  dir = await mkdtemp(join(tmpdir(), "mage-pi-test-"));
   binary = join(dir, "pi");
 });
 

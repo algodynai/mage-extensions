@@ -19,10 +19,10 @@ in the extension configuration; this extension stores no tokens or calendar data
 ```bash
 pnpm install
 pnpm build
-ln -sfn "$PWD/dist/google-calendar" "$YOPLAI_HOME/extensions/google-calendar"
+ln -sfn "$PWD/dist/google-calendar" "$MAGE_HOME/extensions/google-calendar"
 ```
 
-Set `YOPLAI_HOME` to your host's configuration directory before installing.
+Set `MAGE_HOME` to your host's configuration directory before installing.
 
 ## Tools
 

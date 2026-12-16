@@ -142,7 +142,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     const reasoning = params.thinkLevel ?? params.agent.reasoning;
     const effort = reasoning && efforts.has(reasoning) ? reasoning : undefined;
     const threadParams = { cwd, model, approvalPolicy: "never", sandbox: "danger-full-access", developerInstructions: text };
-    const start = () => server.request<ThreadResponse>("thread/start", { ...threadParams, serviceName: "yoplai" });
+    const start = () => server.request<ThreadResponse>("thread/start", { ...threadParams, serviceName: "mage" });
     const started = saved
       ? await server.request<ThreadResponse>("thread/resume", { ...threadParams, threadId: saved.id })
         .catch(async (error: unknown) => {
