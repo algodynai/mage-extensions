@@ -528,7 +528,7 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
 .card{max-width:420px;padding:32px;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.12);text-align:center}
 h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{color:#3c4043;margin:0}</style></head>
 <body><div class="card"><h1>${title}</h1><p>${escapeHtml(message)}</p>
-<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>window.opener?.postMessage({type:"mage-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*")</script>`;
+<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>if(window.opener){window.opener.postMessage({type:"mage-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*");${success ? "window.close();" : ""}}</script>`;
   }
 
   function oauthResult(c: RouteContext, flow: PendingOAuthFlow | undefined, success: boolean, message: string): unknown {

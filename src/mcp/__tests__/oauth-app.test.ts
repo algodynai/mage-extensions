@@ -2,6 +2,7 @@ import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
+import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { credentials } from "./credentials.js";
@@ -134,10 +135,26 @@ describe("adding a server without dynamic client registration", () => {
     expect(await t.exists()).toBe(false);
     expect(t.env!.calls).toEqual([]);
     const done = await t.call("GET /mcp/oauth/callback", { state: stateOf(started.authorizationUrl), code: "code" });
-    expect(done).toMatchObject({
-      status: 200,
-      body: expect.stringContaining('postMessage({type:"mage-oauth",extension:"mcp",server:"slack",success:true}'),
+    expect(done).toMatchObject({ status: 200 });
+    const postMessage = vi.fn();
+    const close = vi.fn();
+    const popup = new JSDOM((done as { body: string }).body, {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "opener", { value: { postMessage } });
+        vi.spyOn(window, "close").mockImplementation(close);
+      },
     });
+    try {
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+        { type: "mage-oauth", extension: "mcp", server: "slack", success: true }, "*",
+      );
+      expect(close).toHaveBeenCalledExactlyOnceWith();
+      expect(postMessage).toHaveBeenCalledBefore(close);
+    } finally {
+      vi.mocked(popup.window.close).mockRestore();
+      popup.window.close();
+    }
     // The SDK sends the secret in the form body or as HTTP Basic, never in the URL.
     const sent = provider.tokenRequests[0]!;
     expect(sent.includes(SECRET) || sent.includes(Buffer.from(`cid-1:${SECRET}`).toString("base64"))).toBe(true);
