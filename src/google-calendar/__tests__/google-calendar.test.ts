@@ -63,6 +63,14 @@ describe("Calendar HTTP boundary", () => {
     expect(body.transparency).toBe("opaque");
     expect(body.guestsCanSeeOtherGuests).toBe(false);
   });
+  it("rejects malformed timestamps on all-day events", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ id: "event" }));
+    const client = new CalendarClient("token", fetcher);
+    await expect(client.create_event({ summary: "Away", startTime: "2026-10-08later", endTime: "2026-10-09", allDay: true, timeZone: "UTC" })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message: "Expected an ISO 8601 timestamp",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it("patches only supplied fields, preserving duration and other guests", async () => {
     const bodies: unknown[] = [];
     const client = new CalendarClient("token", async (_, init) => {
@@ -81,7 +89,18 @@ describe("Calendar HTTP boundary", () => {
   });
   it("never suggests falsely free time when an attendee is inaccessible", async () => {
     const client = new CalendarClient("token", async () => json({ calendars: { "me@example.com": { errors: [{ reason: "notFound" }] } } }));
-    await expect(client.suggest_time({ attendeeEmails: ["me@example.com"], startTime: "2026-10-08T10:00:00Z", endTime: "2026-10-08T12:00:00Z", timeZone: "UTC" })).rejects.toThrow("Availability is unavailable");
+    const suggestions = client.suggest_time({ attendeeEmails: ["me@example.com"], startTime: "2026-10-08T10:00:00Z", endTime: "2026-10-08T12:00:00Z", timeZone: "UTC" });
+    await expect(suggestions).rejects.toThrow("Availability is unavailable for me@example.com; no suggestions were generated");
+    await expect(suggestions).rejects.not.toHaveProperty("code");
+    await expect(suggestions).rejects.not.toHaveProperty("status");
+  });
+  it("leaves malformed Google availability data unmarked", async () => {
+    const client = new CalendarClient("token", async () => json({
+      calendars: { "me@example.com": { busy: [{ start: "invalid", end: "2026-10-08T11:00:00Z" }] } },
+    }));
+    const suggestions = client.suggest_time({ attendeeEmails: ["me@example.com"], startTime: "2026-10-08T10:00:00Z", endTime: "2026-10-08T12:00:00Z", timeZone: "UTC" });
+    await expect(suggestions).rejects.toThrow("Expected an ISO 8601 timestamp");
+    await expect(suggestions).rejects.not.toHaveProperty("code");
   });
   it("times out even when fetch ignores abort, and subsequent requests progress", async () => {
     vi.useFakeTimers();
@@ -106,7 +125,12 @@ describe("event mapping", () => {
     expect(event.visibility).toBe("public");
     expect(event.transparency).toBe("transparent");
   });
-  it("rejects nonexistent DST times", () => expect(() => resolveTime("2026-03-29T02:30:00", "Europe/Paris")).toThrow("DST"));
+  it("rejects nonexistent DST times", async () => {
+    const client = new CalendarClient("token", vi.fn<typeof fetch>());
+    await expect(client.list_events({ startTime: "2026-03-29T02:30:00", timeZone: "Europe/Paris" })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message: "Local time does not exist in this time zone (DST transition)",
+    });
+  });
 });
 describe("time suggestions", () => {
   it.each([
@@ -176,6 +200,61 @@ describe("extension identity and auth signals", () => {
     run.abort(new Error("run cancelled"));
     await expect(call).rejects.toThrow("run cancelled");
   });
+  it("rejects a wrong-year list end time before requesting events", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/userinfo")) return json({ email: "me@example.com" });
+      if (path.endsWith("/calendarList/primary")) return json({ timeZone: "UTC" });
+      throw new Error(`Unexpected Google request to ${path}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const tools = await calendar.getAgentTools({ id: "agent", extensions: { googleCalendar: {} } }, { config: {}, resolveOAuth: async () => config.oauth });
+    const tool = tools.find(tool => tool.name === "googleCalendar_list_events")!;
+    await expect(tool.execute({ startTime: "2026-11-19T00:00:00", endTime: "2026-01-18T00:00:00" })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message: "endTime must be after startTime",
+    });
+    expect(fetcher.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith("/events"))).toBe(false);
+  });
+  it("rejects an all-day out-of-office event", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/userinfo")) return json({ email: "me@example.com" });
+      throw new Error(`Unexpected Google request to ${path}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const tools = await calendar.getAgentTools({ id: "agent", extensions: { googleCalendar: {} } }, { config: {}, resolveOAuth: async () => config.oauth });
+    const tool = tools.find(tool => tool.name === "googleCalendar_create_event")!;
+    await expect(tool.execute({ summary: "Away", startTime: "2026-12-09", endTime: "2026-12-16", allDay: true, eventType: "OUT_OF_OFFICE", timeZone: "UTC" })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message: "Out-of-office and focus-time events cannot be all-day",
+    });
+  });
+  it("rejects a nonpositive suggestion duration", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/userinfo")) return json({ email: "me@example.com" });
+      if (path.endsWith("/freeBusy")) return json({ calendars: { "me@example.com": { busy: [] } } });
+      throw new Error(`Unexpected Google request to ${path}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const tools = await calendar.getAgentTools({ id: "agent", extensions: { googleCalendar: {} } }, { config: {}, resolveOAuth: async () => config.oauth });
+    const tool = tools.find(tool => tool.name === "googleCalendar_suggest_time")!;
+    await expect(tool.execute({ attendeeEmails: ["me@example.com"], startTime: "2026-10-08T10:00:00Z", endTime: "2026-10-08T12:00:00Z", timeZone: "UTC", durationMinutes: 0 })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message: "durationMinutes must be a positive integer",
+    });
+  });
+  it("rejects an unknown explicit time zone", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/userinfo")) return json({ email: "me@example.com" });
+      throw new Error(`Unexpected Google request to ${path}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const tools = await calendar.getAgentTools({ id: "agent", extensions: { googleCalendar: {} } }, { config: {}, resolveOAuth: async () => config.oauth });
+    const tool = tools.find(tool => tool.name === "googleCalendar_list_events")!;
+    await expect(tool.execute({ timeZone: "Mars/Olympus" })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message: "Invalid time zone: Mars/Olympus",
+    });
+  });
   it("includes account and mounts all nine tools with read-only hints", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async input => json(String(input).includes("userinfo") ? { email: "me@example.com" } : { items: [] })));
     const tools = await calendar.getAgentTools({ id: "agent", extensions: { googleCalendar: {} } }, { config: {}, resolveOAuth: async () => config.oauth });
@@ -219,9 +298,20 @@ describe("additional HTTP contracts", () => {
     const assertion = expect(client.list_calendars({})).rejects.toThrow("timed out");
     await vi.advanceTimersByTimeAsync(15000); await assertion;
   });
-  it("preserves local fractional seconds and rejects impossible dates", () => {
+  it("preserves local fractional seconds", () => {
     expect(new Date(resolveTime("2026-10-08T10:00:00.123", "Europe/Paris")).toISOString()).toBe("2026-10-08T08:00:00.123Z");
-    expect(() => resolveTime("2026-02-30T10:00:00", "UTC")).toThrow("Invalid timestamp");
+  });
+  it.each([
+    ["2026-02-30T10:00:00", "Invalid timestamp"],
+    ["2026-02-30T10:00:00Z", "Invalid timestamp"],
+    ["2026-02-30T10:00:00-03:00", "Invalid timestamp"],
+    ["February 2, 2026 10:00:00 Z", "Invalid timestamp"],
+    ["not a timestamp", "Expected an ISO 8601 timestamp"],
+  ])("rejects an invalid timestamp %s", async (startTime, message) => {
+    const client = new CalendarClient("token", vi.fn<typeof fetch>());
+    await expect(client.list_events({ startTime, timeZone: "UTC" })).rejects.toMatchObject({
+      code: "invalid_input", status: 400, message,
+    });
   });
   it("passes primary-only search query and paginated calendar listing", async () => {
     const urls: string[] = [];
@@ -242,7 +332,9 @@ it("responds as token user when shared calendar self belongs to another attendee
 });
 it("rejects RSVP when calendar self is another account and token user is absent", async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ attendees: [{ email: "owner@example.com", self: true }] }));
-  await expect(new CalendarClient("token", fetcher).respond_to_event({ eventId: "id", responseStatus: "declined" }, "me@example.com")).rejects.toThrow("not an attendee");
+  await expect(new CalendarClient("token", fetcher).respond_to_event({ eventId: "id", responseStatus: "declined" }, "me@example.com")).rejects.toMatchObject({
+    code: "invalid_input", status: 400, message: "The connected account is not an attendee of this event",
+  });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it("returns a clear connect link for disconnected and expired grants", async () => {

@@ -1,3 +1,4 @@
+import { InvalidInputError } from "./errors.js";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { create_event, update_event } from "./models.js";
@@ -8,17 +9,22 @@ type Params = Partial<z.infer<typeof create_event>> & Partial<z.infer<typeof upd
 export function localParts(timestamp: number, timeZone: string) {
   return Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(timestamp).map(part => [part.type, part.value]));
 }
-export function resolveTime(value: string, timeZone: string): number {
-  if (/(Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
+export function resolveTime(value: string, timeZone: string, TimeError: new (message: string) => Error = InvalidInputError): number {
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i.exec(value);
+  if (!match) throw new TimeError(hasOffset ? "Invalid timestamp" : "Expected an ISO 8601 timestamp");
+  const year = +match[1], month = +match[2] - 1, day = +match[3];
+  const hour = +(match[4] ?? 0), minute = +(match[5] ?? 0), second = +(match[6] ?? 0);
+  const normalized = new Date(0);
+  normalized.setUTCFullYear(year, month, day);
+  normalized.setUTCHours(hour, minute, second, 0);
+  if (normalized.getUTCFullYear() !== year || normalized.getUTCMonth() !== month || normalized.getUTCDate() !== day || normalized.getUTCHours() !== hour || normalized.getUTCMinutes() !== minute || normalized.getUTCSeconds() !== second) throw new TimeError("Invalid timestamp");
+  if (hasOffset) {
     const result = Date.parse(value);
-    if (!Number.isFinite(result)) throw new Error("Invalid timestamp");
+    if (!Number.isFinite(result)) throw new TimeError("Invalid timestamp");
     return result;
   }
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$/.exec(value);
-  if (!match) throw new Error("Expected an ISO 8601 timestamp");
-  const desired = Date.UTC(+match[1], +match[2] - 1, +match[3], +(match[4] ?? 0), +(match[5] ?? 0), +(match[6] ?? 0));
-  const normalized = new Date(desired);
-  if (normalized.getUTCFullYear() !== +match[1] || normalized.getUTCMonth() !== +match[2] - 1 || normalized.getUTCDate() !== +match[3] || normalized.getUTCHours() !== +(match[4] ?? 0) || normalized.getUTCMinutes() !== +(match[5] ?? 0) || normalized.getUTCSeconds() !== +(match[6] ?? 0)) throw new Error("Invalid timestamp");
+  const desired = normalized.getTime();
   const milliseconds = Number((match[7] ?? "").padEnd(3, "0").slice(0, 3));
   let result = desired;
   for (let i = 0; i < 4; i++) {
@@ -27,20 +33,24 @@ export function resolveTime(value: string, timeZone: string): number {
     if (actual === desired) return result + milliseconds;
     result += desired - actual;
   }
-  throw new Error("Local time does not exist in this time zone (DST transition)");
+  throw new TimeError("Local time does not exist in this time zone (DST transition)");
 }
 export function mapEvent(params: Params, timeZone: string, existing: EventResource = {}): EventResource {
   const result: EventResource = {};
   for (const field of ["summary", "description", "location", "visibility", "colorId"] as const) if (params[field] !== undefined) result[field] = params[field];
   const allDay = params.allDay ?? Boolean(existing.start?.date);
   const conversion = existing.start && allDay !== Boolean(existing.start.date);
-  const endpoint = (value: string) => allDay ? { date: value.slice(0, 10), ...(conversion ? { dateTime: null, timeZone: null } : {}) } : { dateTime: new Date(resolveTime(value, timeZone)).toISOString(), timeZone, ...(conversion ? { date: null } : {}) };
-  if (params.allDay !== undefined && conversion && (!params.startTime || !params.endTime)) throw new Error("Changing allDay requires startTime and endTime");
+  const endpoint = (value: string) => {
+    const timestamp = resolveTime(value, allDay ? "UTC" : timeZone);
+    if (allDay) return { date: value.slice(0, 10), ...(conversion ? { dateTime: null, timeZone: null } : {}) };
+    return { dateTime: new Date(timestamp).toISOString(), timeZone, ...(conversion ? { date: null } : {}) };
+  };
+  if (params.allDay !== undefined && conversion && (!params.startTime || !params.endTime)) throw new InvalidInputError("Changing allDay requires startTime and endTime");
   if (params.startTime !== undefined) result.start = endpoint(params.startTime);
   if (params.endTime !== undefined) result.end = endpoint(params.endTime);
   if (params.startTime && !params.endTime && existing.start && existing.end) {
-    const oldStart = resolveTime(existing.start.dateTime ?? existing.start.date!, existing.start.timeZone ?? timeZone);
-    const oldEnd = resolveTime(existing.end.dateTime ?? existing.end.date!, existing.end.timeZone ?? timeZone);
+    const oldStart = resolveTime(existing.start.dateTime ?? existing.start.date!, existing.start.timeZone ?? timeZone, Error);
+    const oldEnd = resolveTime(existing.end.dateTime ?? existing.end.date!, existing.end.timeZone ?? timeZone, Error);
     if (allDay) {
       const days = (Date.parse(existing.end.date!) - Date.parse(existing.start.date!)) / 86400000;
       result.end = { date: new Date(Date.parse(params.startTime.slice(0, 10)) + days * 86400000).toISOString().slice(0, 10) };
@@ -50,28 +60,35 @@ export function mapEvent(params: Params, timeZone: string, existing: EventResour
   if (params.timeZone && !params.endTime && !result.end && existing.end?.dateTime) result.end = { ...existing.end, timeZone };
   const start = result.start ?? existing.start;
   const end = result.end ?? existing.end;
-  if (start && end && resolveTime(end.dateTime ?? end.date!, timeZone) <= resolveTime(start.dateTime ?? start.date!, timeZone)) throw new Error("endTime must be after startTime");
+  if (start && end) {
+    const startTime = resolveTime(start.dateTime ?? start.date!, timeZone, params.startTime === undefined ? Error : InvalidInputError);
+    const endTime = resolveTime(end.dateTime ?? end.date!, timeZone, params.endTime === undefined ? Error : InvalidInputError);
+    if (endTime <= startTime) {
+      const TimeRangeError = params.startTime !== undefined || params.endTime !== undefined ? InvalidInputError : Error;
+      throw new TimeRangeError("endTime must be after startTime");
+    }
+  }
   if (params.recurrenceData !== undefined) result.recurrence = params.recurrenceData;
   if (params.eventType !== undefined) result.eventType = ({ EVENT_TYPE_UNSPECIFIED: "default", DEFAULT: "default", OUT_OF_OFFICE: "outOfOffice", FOCUS_TIME: "focusTime", WORKING_LOCATION: "workingLocation", BIRTHDAY: "birthday", FROM_GMAIL: "fromGmail" })[params.eventType];
-  if (allDay && ["outOfOffice", "focusTime"].includes(String(result.eventType ?? existing.eventType))) throw new Error("Out-of-office and focus-time events cannot be all-day");
-  if (result.eventType === "fromGmail") throw new Error("FROM_GMAIL events cannot be created");
+  if (allDay && ["outOfOffice", "focusTime"].includes(String(result.eventType ?? existing.eventType))) throw new InvalidInputError("Out-of-office and focus-time events cannot be all-day");
+  if (result.eventType === "fromGmail") throw new InvalidInputError("FROM_GMAIL events cannot be created");
   if (result.eventType === "focusTime" || result.eventType === "outOfOffice") {
-    if (params.availability === "AVAILABILITY_FREE") throw new Error("Status events must block time");
+    if (params.availability === "AVAILABILITY_FREE") throw new InvalidInputError("Status events must block time");
     result.transparency = "opaque";
     result[result.eventType === "focusTime" ? "focusTimeProperties" : "outOfOfficeProperties"] = { autoDeclineMode: "declineNone" };
   }
   if (result.eventType === "workingLocation") {
-    if (params.availability && params.availability !== "AVAILABILITY_FREE" || params.visibility && params.visibility !== "public") throw new Error("Working-location events require public visibility and free availability");
+    if (params.availability && params.availability !== "AVAILABILITY_FREE" || params.visibility && params.visibility !== "public") throw new InvalidInputError("Working-location events require public visibility and free availability");
     result.transparency = "transparent";
     result.visibility = "public";
-    if (!params.workingLocationProperties) throw new Error("Working-location events require workingLocationProperties");
+    if (!params.workingLocationProperties) throw new InvalidInputError("Working-location events require workingLocationProperties");
   }
   if (params.availability !== undefined) result.transparency = params.availability === "AVAILABILITY_FREE" ? "transparent" : "opaque";
   if (params.guestPermissions) {
     const { guestsCanSeeGuests, ...permissions } = params.guestPermissions;
     Object.assign(result, permissions, guestsCanSeeGuests !== undefined ? { guestsCanSeeOtherGuests: guestsCanSeeGuests } : {});
   }
-  if (params.useDefaultReminders === true && params.overrideReminders !== undefined) throw new Error("Default reminders cannot be combined with overrides");
+  if (params.useDefaultReminders === true && params.overrideReminders !== undefined) throw new InvalidInputError("Default reminders cannot be combined with overrides");
   if (params.useDefaultReminders !== undefined || params.overrideReminders !== undefined) result.reminders = { useDefault: params.useDefaultReminders ?? false, overrides: params.useDefaultReminders ? [] : params.overrideReminders ?? [] };
   if (params.attendees !== undefined || params.addedAttendees !== undefined || params.removedAttendeeEmails !== undefined) {
     const removed = new Set(params.removedAttendeeEmails?.map(email => email.toLowerCase()));
@@ -90,14 +107,14 @@ export function mapEvent(params: Params, timeZone: string, existing: EventResour
   }
   if (params.googleMeetUrl !== undefined) {
     const uri = params.googleMeetUrl.startsWith("https://") ? params.googleMeetUrl : `https://meet.google.com/${params.googleMeetUrl}`;
-    if (!/^https:\/\/meet\.google\.com\/[a-z-]+$/i.test(uri)) throw new Error("Invalid Google Meet URL");
+    if (!/^https:\/\/meet\.google\.com\/[a-z-]+$/i.test(uri)) throw new InvalidInputError("Invalid Google Meet URL");
     result.conferenceData = { conferenceSolution: { key: { type: "hangoutsMeet" } }, entryPoints: [{ entryPointType: "video", uri }] };
   } else if (params.addGoogleMeetUrl) result.conferenceData = { createRequest: { requestId: randomUUID(), conferenceSolutionKey: { type: "hangoutsMeet" } } };
   if (params.workingLocationProperties) {
     const { type, customLocationLabel, officeLocation } = params.workingLocationProperties;
     const mappedType = type === "CUSTOM_LOCATION" ? "customLocation" : type === "OFFICE_LOCATION" ? "officeLocation" : "homeOffice";
-    if (mappedType === "customLocation" && !customLocationLabel) throw new Error("Custom working location requires a label");
-    if (mappedType === "officeLocation" && !officeLocation) throw new Error("Office working location requires office details");
+    if (mappedType === "customLocation" && !customLocationLabel) throw new InvalidInputError("Custom working location requires a label");
+    if (mappedType === "officeLocation" && !officeLocation) throw new InvalidInputError("Office working location requires office details");
     result.workingLocationProperties = { type: mappedType, ...(mappedType === "homeOffice" ? { homeOffice: {} } : {}), ...(customLocationLabel !== undefined ? { customLocation: { label: customLocationLabel } } : {}), ...(officeLocation ? { officeLocation } : {}) };
   }
   return result;

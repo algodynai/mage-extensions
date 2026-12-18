@@ -1,14 +1,15 @@
+import { InvalidInputError } from "./errors.js";
 import { localParts, resolveTime } from "./event-mapper.js";
 export type BusyInterval = { start: string; end: string };
 export type Preferences = { startHour?: string; endHour?: string; excludeWeekends?: boolean; pageSize?: number };
 export function suggestSlots(busy: BusyInterval[], start: number, end: number, durationMinutes = 30, timeZone = "UTC", preferences: Preferences = {}) {
-  if (!Number.isInteger(durationMinutes) || durationMinutes < 1) throw new Error("durationMinutes must be a positive integer");
-  if (end <= start) throw new Error("endTime must be after startTime");
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1) throw new InvalidInputError("durationMinutes must be a positive integer");
+  if (end <= start) throw new InvalidInputError("endTime must be after startTime");
   const limit = preferences.pageSize ?? 5;
-  if (!Number.isInteger(limit) || limit < 1) throw new Error("preferences.pageSize must be a positive integer");
-  for (const hour of [preferences.startHour, preferences.endHour]) if (hour && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hour)) throw new Error("Working hours must use HH:mm");
-  if (preferences.startHour && preferences.endHour && preferences.startHour >= preferences.endHour) throw new Error("endHour must be after startHour");
-  const blocks = busy.map(item => ({ start: resolveTime(item.start, timeZone), end: resolveTime(item.end, timeZone) })).sort((a, b) => a.start - b.start);
+  if (!Number.isInteger(limit) || limit < 1) throw new InvalidInputError("preferences.pageSize must be a positive integer");
+  for (const hour of [preferences.startHour, preferences.endHour]) if (hour && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hour)) throw new InvalidInputError("Working hours must use HH:mm");
+  if (preferences.startHour && preferences.endHour && preferences.startHour >= preferences.endHour) throw new InvalidInputError("endHour must be after startHour");
+  const blocks = busy.map(item => ({ start: resolveTime(item.start, timeZone, Error), end: resolveTime(item.end, timeZone, Error) })).sort((a, b) => a.start - b.start);
   const duration = durationMinutes * 60000;
   const slots: Array<{ startTime: string; endTime: string; timeZone: string }> = [];
   let cursor = start;

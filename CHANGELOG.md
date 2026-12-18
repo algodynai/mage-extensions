@@ -5,7 +5,7 @@
 ### Fixed
 
 - Return Firecrawl target-site failures as HTTP 422 immediately, with upstream error details (ALG-703).
-
+- Return HTTP 400 and log a warning when a Google Calendar tool rejects invalid input (ALG-728).
 - Expose Yoplai bridge tools directly in OpenCode, disable OpenCode's built-in subagent, and show actual arguments on Durable tool cards (ALG-989).
 - Keep Durable Grok sessions from refreshing prematurely by sizing them from the last model call (ALG-966).
 - Show Slack's built-in icon on MCP server details before the icon cache is populated (ALG-948).
