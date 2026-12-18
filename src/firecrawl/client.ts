@@ -5,6 +5,7 @@ import {
   FirecrawlNotFoundError,
   FirecrawlRateLimitError,
   FirecrawlServerError,
+  FirecrawlTargetError,
   FirecrawlValidationError,
 } from "./errors.js";
 import {
@@ -18,6 +19,38 @@ import {
 } from "./models.js";
 
 const MAX_PAGINATION_PAGES = 50;
+const MAX_ERROR_BODY_LENGTH = 500;
+// Firecrawl's ERROR_CODE_FAULT_DOMAIN entries classified as target_blocked.
+const TARGET_ERROR_CODES = new Set([
+  "SCRAPE_ALL_ENGINES_FAILED",
+  "SCRAPE_SSL_ERROR",
+  "SCRAPE_SITE_ERROR",
+  "SCRAPE_PDF_PREFETCH_FAILED",
+  "SCRAPE_DOCUMENT_PREFETCH_FAILED",
+  "SCRAPE_DNS_RESOLUTION_ERROR",
+  "SCRAPE_PDF_INSUFFICIENT_TIME_ERROR",
+  "SCRAPE_PDF_ANTIBOT_ERROR",
+  "SCRAPE_PDF_OCR_REQUIRED",
+  "SCRAPE_DOCUMENT_ANTIBOT_ERROR",
+  "SCRAPE_UNSUPPORTED_FILE_ERROR",
+  "SCRAPE_SITEMAP_ERROR",
+  "SCRAPE_PROMPT_INJECTION_DETECTED",
+  "SCRAPE_PAYWALLED_CONTENT",
+  "CRAWL_DENIAL",
+  "UNSUPPORTED_SITE",
+  "SAFE_MODE_BLOCKED",
+  "SCRAPE_SITE_RESTRICTION_BLOCKED",
+  "unsafe_domain_blocked",
+]);
+
+function extractErrorCode(body: string): string | undefined {
+  try {
+    const parsed: { code?: unknown } | null = JSON.parse(body);
+    return typeof parsed?.code === "string" ? parsed.code : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -266,11 +299,19 @@ export class FirecrawlClient {
         }
 
         if (response.status >= 500) {
+          const bodyText = await response.text().catch(() => "");
+          const code = extractErrorCode(bodyText);
+          const responseBody = bodyText.slice(0, MAX_ERROR_BODY_LENGTH);
+          if (code !== undefined && TARGET_ERROR_CODES.has(code)) {
+            throw new FirecrawlTargetError(
+              `Firecrawl could not read the target URL (upstream status ${response.status}, ${code}): ${responseBody}`,
+              { endpoint, status: 422, requestId, responseBody },
+            );
+          }
           if (attempt < 5) {
             await sleep(Math.min(250 * 2 ** attempt, 4000) + Math.floor(Math.random() * 250));
             continue;
           }
-          const responseBody = await this.readResponseBody(response);
           throw new FirecrawlServerError(
             `Firecrawl server error with status ${response.status}${responseBody ? `: ${responseBody}` : ""}`,
             { endpoint, status: response.status, requestId, responseBody },
@@ -310,6 +351,6 @@ export class FirecrawlClient {
   }
 
   private async readResponseBody(response: Response): Promise<string> {
-    return (await response.text().catch(() => "")).slice(0, 500);
+    return (await response.text().catch(() => "")).slice(0, MAX_ERROR_BODY_LENGTH);
   }
 }

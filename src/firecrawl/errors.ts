@@ -29,6 +29,8 @@ export class FirecrawlRateLimitError extends FirecrawlError {}
 
 export class FirecrawlServerError extends FirecrawlError {}
 
+export class FirecrawlTargetError extends FirecrawlError {}
+
 export class FirecrawlConnectionError extends FirecrawlError {}
 
 export class FirecrawlValidationError extends FirecrawlError {}

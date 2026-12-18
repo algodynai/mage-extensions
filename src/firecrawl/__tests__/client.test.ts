@@ -5,6 +5,7 @@ import {
   FirecrawlAuthError,
   FirecrawlNotFoundError,
   FirecrawlServerError,
+  FirecrawlTargetError,
   FirecrawlValidationError,
 } from "../errors.js";
 
@@ -255,6 +256,41 @@ describe("Firecrawl extension request handling", () => {
     await expect(client.scrape({ url: "https://example.com" })).rejects.toBeInstanceOf(errorClass);
   });
 
+  it("reports a blocked target without retrying when the code follows a long explanation", async () => {
+    const explanation = "The target refused access. " + "x".repeat(500);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      jsonResponse({ success: false, error: explanation, code: "SCRAPE_ALL_ENGINES_FAILED" }, 500),
+    );
+
+    await expect(createClient().scrape({ url: "https://example.com" })).rejects.toMatchObject({
+      name: "FirecrawlTargetError",
+      status: 422,
+      endpoint: "/v2/scrape",
+      message: expect.stringMatching(/upstream status 500, SCRAPE_ALL_ENGINES_FAILED.*The target refused access/),
+      responseBody: expect.stringMatching(/^.{500}$/),
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a target TLS failure without retrying", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({
+        success: false,
+        code: "SCRAPE_SSL_ERROR",
+        error: "The target certificate expired",
+      }, 500))
+      .mockResolvedValueOnce(jsonResponse({ success: true }));
+
+    const result = createClient().scrape({ url: "https://example.com" });
+
+    await expect(result).rejects.toBeInstanceOf(FirecrawlTargetError);
+    await expect(result).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringMatching(/upstream status 500, SCRAPE_SSL_ERROR.*The target certificate expired/),
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("retries server errors before failing", async () => {
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void) => {
       callback();
@@ -272,18 +308,28 @@ describe("Firecrawl extension request handling", () => {
     expect(result).toEqual({ success: true, data: { markdown: "# Hi" } });
   });
 
-  it("throws a server error after exhausting retries", async () => {
+  it.each([
+    ["a JSON body without a code", '{"success":false,"error":"boom"}'],
+    ["a platform error code", '{"success":false,"code":"SCRAPE_TIMEOUT","error":"timed out"}'],
+    ["a non-JSON body", "Bad gateway"],
+  ])("throws a server error after exhausting retries for %s", async (_description, body) => {
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void) => {
       callback();
       return 0;
     }) as unknown as typeof setTimeout);
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      jsonResponse({ success: false, error: "boom" }, 500),
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(body, { status: 500 }),
     );
 
     const client = createClient();
-    await expect(client.scrape({ url: "https://example.com" })).rejects.toBeInstanceOf(
-      FirecrawlServerError,
-    );
+    const result = client.scrape({ url: "https://example.com" });
+
+    await expect(result).rejects.toBeInstanceOf(FirecrawlServerError);
+    await expect(result).rejects.toMatchObject({
+      status: 500,
+      message: `Firecrawl server error with status 500: ${body}`,
+      responseBody: body,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
   });
 });
