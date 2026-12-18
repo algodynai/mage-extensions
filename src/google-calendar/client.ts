@@ -1,10 +1,11 @@
+import { InvalidInputError } from "./errors.js";
 import type { z } from "zod";
 import { googleFailureReason } from "../google-oauth-provider.js";
 import { toolSchemas } from "./models.js";
 import { eventResult, mapEvent, resolveTime, type EventResource } from "./event-mapper.js";
 import { suggestSlots, type BusyInterval } from "./time-suggester.js";
 type Params<K extends keyof typeof toolSchemas> = z.infer<(typeof toolSchemas)[K]>;
-function validatePageSize(size?: number) { if (size !== undefined && (!Number.isInteger(size) || size < 1 || size > 250)) throw new Error("pageSize must be between 1 and 250"); }
+function validatePageSize(size?: number) { if (size !== undefined && (!Number.isInteger(size) || size < 1 || size > 250)) throw new InvalidInputError("pageSize must be between 1 and 250"); }
 const BASE = "https://www.googleapis.com/calendar/v3";
 export class CalendarRequestError extends Error {
   constructor(readonly status: number, readonly reason: string, detail = "") { super(`Google Calendar request failed (${reason}, HTTP ${status}${detail ? `: ${detail}` : ""})`); }
@@ -15,7 +16,15 @@ export class CalendarClient {
   async account(): Promise<string> { const data = await this.request("https://www.googleapis.com/oauth2/v2/userinfo"); return String(data.email ?? ""); }
   private path(calendarId = "primary", eventId?: string) { return `/calendars/${encodeURIComponent(calendarId)}/events${eventId ? `/${encodeURIComponent(eventId)}` : ""}`; }
   private async zone(calendarId = "primary", explicit?: string): Promise<string> {
-    if (explicit) { new Intl.DateTimeFormat("en", { timeZone: explicit }); return explicit; }
+    if (explicit !== undefined) {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: explicit });
+      } catch (error) {
+        if (error instanceof RangeError) throw new InvalidInputError(`Invalid time zone: ${explicit}`);
+        throw error;
+      }
+      return explicit;
+    }
     // calendarList only holds calendars the user added to their list; other readable calendars 404 there, but events.list reports their time zone.
     const calendar = await this.request(`/users/me/calendarList/${encodeURIComponent(calendarId)}`).catch(error => {
       if (error instanceof CalendarRequestError && error.status === 404) return this.request(`${this.path(calendarId)}?maxResults=1`);
@@ -34,15 +43,15 @@ export class CalendarClient {
     const timeZone = await this.zone(params.calendarId, params.timeZone);
     const start = params.startTime ? resolveTime(params.startTime, timeZone) : Date.now();
     const end = params.endTime ? resolveTime(params.endTime, timeZone) : start + 7 * 86400000;
-    if (end <= start) throw new Error("endTime must be after startTime");
+    if (end <= start) throw new InvalidInputError("endTime must be after startTime");
     const order = params.orderBy;
-    if (order && !["default", "startTime", "startTimeDesc", "lastModified"].includes(order)) throw new Error("Unsupported orderBy");
+    if (order && !["default", "startTime", "startTimeDesc", "lastModified"].includes(order)) throw new InvalidInputError("Unsupported orderBy");
     const query = this.query({ timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), timeZone, q: params.fullText, orderBy: order === "lastModified" ? "updated" : ["startTime", "startTimeDesc"].includes(order ?? "") ? "startTime" : undefined, singleEvents: true, maxResults: params.pageSize ?? 100, pageToken: order === "startTimeDesc" ? undefined : params.pageToken });
     const eventTypes: Record<string, string> = { EVENT_TYPE_UNSPECIFIED: "default", DEFAULT: "default", OUT_OF_OFFICE: "outOfOffice", FOCUS_TIME: "focusTime", WORKING_LOCATION: "workingLocation", BIRTHDAY: "birthday", FROM_GMAIL: "fromGmail" };
     for (const type of params.eventType?.length ? params.eventType : ["DEFAULT", "OUT_OF_OFFICE", "FOCUS_TIME", "FROM_GMAIL"]) query.append("eventTypes", eventTypes[type]);
     if (order === "startTimeDesc") {
       const offset = params.pageToken ? Number(params.pageToken.replace(/^calendar-desc:/, "")) : 0;
-      if (params.pageToken && !/^calendar-desc:\d+$/.test(params.pageToken) || !Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid descending page token");
+      if (params.pageToken && !/^calendar-desc:\d+$/.test(params.pageToken) || !Number.isSafeInteger(offset) || offset < 0) throw new InvalidInputError("Invalid descending page token");
       const events: EventResource[] = [];
       let next: string | undefined;
       do {
@@ -65,10 +74,10 @@ export class CalendarClient {
   }
   async get_event(params: Params<"get_event">) { return eventResult(await this.request(this.path(params.calendarId, params.eventId)) as EventResource); }
   async suggest_time(params: Params<"suggest_time">) {
-    if (!params.attendeeEmails.length) throw new Error("At least one attendee is required");
+    if (!params.attendeeEmails.length) throw new InvalidInputError("At least one attendee is required");
     const timeZone = await this.zone("primary", params.timeZone);
     const start = resolveTime(params.startTime, timeZone), end = resolveTime(params.endTime, timeZone);
-    if (end <= start) throw new Error("endTime must be after startTime");
+    if (end <= start) throw new InvalidInputError("endTime must be after startTime");
     const data = await this.request("/freeBusy", { method: "POST", body: JSON.stringify({ timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString(), timeZone, items: params.attendeeEmails.map(id => ({ id })) }) });
     const calendars = data.calendars as Record<string, { busy?: BusyInterval[]; errors?: unknown[] }> | undefined;
     for (const email of params.attendeeEmails) if (!calendars?.[email] || calendars[email].errors?.length) throw new Error(`Availability is unavailable for ${email}; no suggestions were generated`);
@@ -88,10 +97,10 @@ export class CalendarClient {
   }
   async delete_event(params: Params<"delete_event">) { await this.request(`${this.path(params.calendarId, params.eventId)}?${this.mutationQuery(params.notificationLevel)}`, { method: "DELETE" }); return { deleted: true, eventId: params.eventId }; }
   async respond_to_event(params: Params<"respond_to_event">, account: string) {
-    if (!["accepted", "declined", "tentative"].includes(params.responseStatus)) throw new Error("responseStatus must be accepted, declined, or tentative");
+    if (!["accepted", "declined", "tentative"].includes(params.responseStatus)) throw new InvalidInputError("responseStatus must be accepted, declined, or tentative");
     const existing = await this.request(this.path(params.calendarId, params.eventId)) as EventResource;
     const own = existing.attendees?.find(item => item.email?.toLowerCase() === account.toLowerCase());
-    if (!own) throw new Error("The connected account is not an attendee of this event");
+    if (!own) throw new InvalidInputError("The connected account is not an attendee of this event");
     const attendees = existing.attendees?.map(item => item === own ? { ...item, responseStatus: params.responseStatus, ...(params.responseComment !== undefined ? { comment: params.responseComment } : {}) } : item);
     return eventResult(await this.request(`${this.path(params.calendarId, params.eventId)}?${this.mutationQuery(params.notificationLevel)}`, { method: "PATCH", body: JSON.stringify({ attendees }) }) as EventResource);
   }
