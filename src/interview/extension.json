@@ -1,7 +1,6 @@
 {
-  "version": "0.1.3",
+  "version": "0.1.4",
   "tagline": "Ask a group of questions in one form",
   "category": "communication",
-  "minMage": "0.11.0",
-  "catalog": false
+  "minMage": "0.30.0"
 }

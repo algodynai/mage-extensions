@@ -29,7 +29,7 @@ The source directory names the manual build directory in `dist/`. The extension 
 | [`google-analytics`](src/google-analytics/README.md) | `googleAnalytics` | Read-only GA4 discovery, reports and page period comparisons | Host-managed Google OAuth and GA4 property access |
 | `gsheets` | `gsheets` | Spreadsheet discovery, reads, row appends, and range updates | Google service-account JSON |
 | `hiveage` | `hiveage` | Hiveage invoices, estimates, payments, and related records | Account subdomain and API key |
-| [`interview`](src/interview/README.md) | `interview` | Batch question forms with drafts, inline assistance, and same-session continuation | Gateway extension page hooks |
+| [`interview`](src/interview/README.md) | `interview` | Batch question forms with drafts, inline assistance, and same-session continuation | Mage 0.30.0 or later |
 | [`jira`](docs/specs/jira-extension-prd.md) | `jira` | Scoped Jira reads and guarded writes | Atlassian subdomain, email, and API token |
 | `lusha` | `lusha` | Fallback email, opt-in phone, and company enrichment after People Enrich found nothing; free usage/pricing and validation | Separate Lusha API key and credits |
 | [`mcp`](src/mcp/README.md) | `mcp` | Tools discovered from stdio or remote MCP servers | Agent `mcp.json` or non-empty shared catalog |
@@ -48,7 +48,7 @@ Extension-specific operational documentation stays beside the owning slice or un
 
 On each push to `main`, the release workflow builds and tests the extensions before it publishes the archives, icons, and catalog. Mage reads [`catalog.json`](https://github.com/tobalsan/yoplai-extensions/releases/latest/download/catalog.json) from the latest release. Each archive URL includes its release tag.
 
-When an extension changes version, update `src/<folder>/extension.json`. Use `catalog: false` to keep an archive out of the catalog. Interview stays out of the catalog because it needs gateway hooks that its version field does not describe.
+When an extension changes version, update `src/<folder>/extension.json`. Use `catalog: false` to keep an archive out of the catalog.
 
 Use Node 24 and pnpm 11 for a local release build.
 

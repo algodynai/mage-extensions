@@ -14,6 +14,7 @@
 
 ### Added
 
+- Publish Interview in the extension catalog, with an icon and Mage 0.30.0 as its minimum version (ALG-1124).
 - Forward inline images on normal Durable turns in Codex, OpenCode, Antigravity, Grok, Pi CLI, and Claude Code (ALG-960).
 - Steer active Durable turns with text and images on Codex, OpenCode, and Pi CLI (ALG-956).
 - MCP: a server without dynamic client registration (Slack, HubSpot, Google) can be added with an OAuth app from the UI. `POST /mcp/servers` answers 422 `oauth_client_required` with the redirect URL, then accepts `oauth: { clientId, clientSecret? }` and saves the entry only after a good sign-in. The client secret goes to the agent `.env` through the host `updateAgentEnv` hook (`mcp.json` keeps `${MCP_<SERVER>_CLIENT_SECRET}`); `GET /mcp/oauth/status` reports `failedAttempts`, and `GET /mcp/servers/config` returns `oauthRedirectUri` (ALG-948).
