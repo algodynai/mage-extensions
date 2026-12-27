@@ -5,14 +5,19 @@ to receive answers or park the turn. Web chat opens the form in the side panel.
 On other surfaces the agent must post the returned link and end its turn so the
 human can see it; submit resumes the same session.
 
-Enable `interview: {}` in the gateway's `extensions` and the agent's `extensions`.
-No additional configuration is required. Links use `server.baseUrl`, then
-`web.baseUrl`, then `http://localhost:<ui.port>`.
+Interview needs Mage 0.30.0 or later. A catalog install needs Mage 0.31.0 or
+later.
+
+Install Interview from **Admin → Extensions**. Then enable it on each agent that
+needs it, in the UI or with `interview: {}` in the agent's `extensions`. A
+gateway-level entry is not necessary. No additional configuration is required.
+Links use `server.baseUrl`, then `web.baseUrl`, then
+`http://localhost:<ui.port>`.
 
 The gateway must support extension page routes and host-owned agent access
 checks; otherwise the tool returns a clear upgrade error. Without the panel
 hook, the link still works. Without run origin, there is no surface recap or
-wake reply delivery. Merge the platform hooks before installing the extension.
+wake reply delivery.
 
 ## Form
 
