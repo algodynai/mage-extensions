@@ -1,5 +1,5 @@
 {
-  "version": "0.1.10",
+  "version": "0.1.11",
   "tagline": "Run Mage agents on the local Claude Code CLI",
   "category": "developer",
   "minMage": "0.30.0-0"

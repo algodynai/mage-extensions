@@ -97,6 +97,7 @@ export function createOpenCodeExtension() {
       let failure: { error: unknown } | undefined;
       let promptSessionId: string | undefined;
       let stopReason: string | undefined;
+      let note = "";
       const stop = () => acp?.cancel(promptSessionId);
       const model = params.model?.model ?? params.agent.model?.model ?? "default";
       let modelUsed = model;
@@ -162,7 +163,8 @@ export function createOpenCodeExtension() {
           ({ sessionId } = newSessionSchema.parse(configuration));
           await params.host.sessionMeta.write("cliSession", { runtime: id, id: sessionId });
           if (saved) {
-            params.onEvent({ type: "text", data: "_Note: the previous OpenCode session was not found; started a new one._\n\n" });
+            note = "_Note: the previous OpenCode session was not found; started a new one._\n\n";
+            params.onEvent({ type: "text", data: note });
           }
         }
         abortSignal.throwIfAborted();
@@ -201,7 +203,8 @@ export function createOpenCodeExtension() {
       if (aborted) stopReason ??= "cancelled";
       turn.history({ type: "meta", provider: id, model: modelUsed, stopReason, usage: turn.usage() });
       turn.history({ type: "turn_end" });
-      if (aborted) return { ...turn.reply(), aborted: true };
+      const reply = { text: note + turn.reply().text };
+      if (aborted) return { ...reply, aborted: true };
       if (failure) {
         const { error } = failure;
         if (promptSessionId && error instanceof AcpError && error.code === -32000 && /authentication required/i.test(error.message)) {
@@ -212,7 +215,7 @@ export function createOpenCodeExtension() {
         const detail = message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`OpenCode failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
-      return turn.reply();
+      return reply;
     },
   } satisfies CliRuntime));
 }
