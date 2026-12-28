@@ -190,6 +190,21 @@ describe("shared MCP catalog", () => {
     await t.extension.stop();
   });
 
+  it("keeps a catalog removal when a locked secret save of the same agent is in flight", async () => {
+    const local = { url: "https://local.example.test/mcp", oauth: { clientId: "app" } };
+    const t = await setup({ "mcp.json": { mcpServers: { local }, sharedServers: ["docs"] } }, { mcpServers: { docs: { url: "https://docs.example.test/mcp" } } });
+    let release!: () => void;
+    const updateAgentEnv = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    await t.extension.start({ getDataDir: () => t.home, getConfig: () => ({ agents: [{ id: "a1" }] }), getAgent: () => t.agent, updateAgentEnv } as never);
+    const saving = t.call("POST /mcp/servers/config", ctx("admin", { config: { ...local, oauth: { clientId: "app", clientSecret: "new" } } }, { agent: "a1", server: "local" }, true));
+    await vi.waitFor(() => expect(updateAgentEnv).toHaveBeenCalled());
+    const removing = t.call("POST /mcp/catalog/remove", ctx("superadmin", undefined, { server: "docs" }));
+    release();
+    await Promise.all([saving, removing]);
+    expect((await t.read(path.join(t.agentDir, "mcp.json"))).sharedServers).toEqual([]);
+    await t.extension.stop();
+  });
+
   it("strips a removed catalog key from agents so a reused key needs fresh opt-in", async () => {
     const t = await setup({ "mcp.json": { mcpServers: {}, sharedServers: ["docs"] } }, { mcpServers: { docs: { url: "https://docs.example.test/mcp" } } });
     expect(await t.call("POST /mcp/catalog/remove", ctx("superadmin", undefined, { server: "docs" }))).toEqual({ ok: true });

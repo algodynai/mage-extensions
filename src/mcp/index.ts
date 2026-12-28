@@ -402,6 +402,11 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
     return link ? { ...response, message: `Connect ${server} for just you: ${link}`, authorizeUrl: link } : response;
   }
 
+  /** A JSON string literal that cannot close the inline `<script>` it is written into. */
+  function scriptString(value: string): string {
+    return JSON.stringify(value).replace(/</g, "\\u003c");
+  }
+
   function html(server: string, success: boolean, message: string): string {
     const title = success ? "Connected" : "Connection failed";
     const name = escapeHtml(platformName(runtime?.getConfig()));
@@ -410,7 +415,7 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
 .card{max-width:420px;padding:32px;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.12);text-align:center}
 h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{color:#3c4043;margin:0}</style></head>
 <body><div class="card"><h1>${title}</h1><p>${escapeHtml(message)}</p>
-<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>if(window.opener){window.opener.postMessage({type:"mage-oauth",extension:"mcp",server:${JSON.stringify(server)},success:${success}},"*");${success ? "window.close();" : ""}}</script>`;
+<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>if(window.opener){window.opener.postMessage({type:"mage-oauth",extension:"mcp",server:${scriptString(server)},success:${success}},"*");${success ? "window.close();" : ""}}</script>`;
   }
 
   function oauthResult(c: RouteContext, flow: PendingOAuthFlow | undefined, success: boolean, message: string): unknown {
@@ -683,7 +688,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
     oauth = new McpOAuthStore(ctx.getDataDir(), redirectUri, ctx.credentials, (agentId, name) => {
       let server: McpServerConfig | undefined;
       try { server = loadedForAgent(agentId)?.servers.find((item) => item.name === name); } catch { return undefined; }
-      return server?.type === "http" ? { url: server.url, clientId: server.oauth?.clientId } : undefined;
+      return server?.type === "http" ? { url: server.url, clientId: server.oauth?.clientId, clientSecret: server.oauth?.clientSecret } : undefined;
     }, buildOAuthClientMetadata(redirectUri)?.url, () => oauthClientName(ctx.getConfig()));
     connect = ctx.credentialConnect;
     resolveIcon = createIconResolver(ctx.getDataDir());
@@ -1005,11 +1010,14 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
         // A later server reusing this key must be opted in afresh.
         for (const { id } of runtime?.getConfig().agents ?? []) {
           const config = configForAgent(id);
-          if (!config || !fs.existsSync(config.path)) continue;
-          const agentRoot = readRawConfig(config.path);
-          if (!Array.isArray(agentRoot.sharedServers) || !agentRoot.sharedServers.includes(name)) continue;
-          agentRoot.sharedServers = agentRoot.sharedServers.filter((item) => item !== name);
-          writeRawConfig(config.path, agentRoot);
+          if (!config) continue;
+          await withConfigLock(id, async () => {
+            if (!fs.existsSync(config.path)) return;
+            const agentRoot = readRawConfig(config.path);
+            if (!Array.isArray(agentRoot.sharedServers) || !agentRoot.sharedServers.includes(name)) return;
+            agentRoot.sharedServers = agentRoot.sharedServers.filter((item) => item !== name);
+            writeRawConfig(config.path, agentRoot);
+          });
         }
         await resetManagers();
         audit({ ...actor(c), action: "mcp.server.remove", agentId: "*", targetType: "mcp", targetId: name, scope: "team", changes: [{ field: "catalog", secret: "removed" }] });

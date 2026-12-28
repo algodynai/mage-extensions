@@ -35,7 +35,8 @@ const TEAM: CredentialScope = { type: "team" };
 const SHARED_AGENT = "_shared";
 
 export interface McpServerIdentity { url: string; clientId?: string }
-export type ServerIdentityResolver = (agent: string, server: string) => McpServerIdentity | undefined;
+/** The server as currently configured; the static client secret is not part of its identity. */
+export type ServerIdentityResolver = (agent: string, server: string) => (McpServerIdentity & { clientSecret?: string }) | undefined;
 
 /** Normalized URL (lowercase scheme/host, default port and trailing slash dropped) plus the static OAuth client id. */
 function identityOf({ url, clientId }: McpServerIdentity): string {
@@ -58,6 +59,12 @@ export async function hasProtectedResourceAuthServers(url: string, signal?: Abor
     // Missing or malformed metadata gives no OAuth evidence.
     return false;
   }
+}
+
+const FLOW_TTL_MS = 10 * 60 * 1000;
+
+function flowExpired(flow: PendingOAuthFlow): boolean {
+  return Date.now() - flow.createdAt > FLOW_TTL_MS;
 }
 
 export type OAuthState = "connected" | "disconnected" | "needs_reconnect";
@@ -184,10 +191,22 @@ export class McpOAuthStore {
     } catch { return undefined; }
   }
 
+  private configured(agent: string, server: string): ReturnType<ServerIdentityResolver> {
+    try { return this.identify?.(agent, server); }
+    catch { return undefined; }
+  }
+
+  /** The grant's client, with the static app's current secret so that a rotated one takes effect. */
+  private currentClient(agent: string, server: string, connection: OAuthConnection): OAuthClientInformationFull {
+    const configured = this.configured(agent, server);
+    if (connection.clientSource === "cimd" || !configured?.clientSecret || configured.clientId !== connection.client.client_id) return connection.client;
+    return { ...connection.client, client_secret: configured.clientSecret };
+  }
+
   /** MCP server URL the grant is bound to (RFC 8707 `resource`); `resolve()` drops grants issued for another URL. */
   private resource(agent: string, server: string): URL | undefined {
     try {
-      const url = this.identify?.(agent, server)?.url;
+      const url = this.configured(agent, server)?.url;
       return url ? new URL(url) : undefined;
     } catch { return undefined; }
   }
@@ -276,21 +295,31 @@ export class McpOAuthStore {
     const connection = await this.read(agent, server, scope);
     await this.delete(agent, server, scope);
     if (!connection) return false;
-    void this.revokeConnection(connection);
+    void this.revokeConnection(connection, this.currentClient(agent, server, connection));
     return true;
   }
 
-  private async revokeConnection(connection: OAuthConnection): Promise<void> {
+  private async revokeConnection(connection: OAuthConnection, client: OAuthClientInformationFull): Promise<void> {
     try {
       const metadata = await discoverAuthorizationServerMetadata(connection.authorizationServerUrl, { fetchFn: oauthFetch });
-      const endpoint = (metadata as Record<string, unknown> | undefined)?.revocation_endpoint;
-      if (typeof endpoint !== "string") return;
-      await fetch(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        signal: AbortSignal.timeout(10_000),
-        body: new URLSearchParams({ token: connection.tokens.refresh_token ?? connection.tokens.access_token, client_id: connection.client.client_id }),
-      });
+      const document = metadata as { revocation_endpoint?: unknown; revocation_endpoint_auth_methods_supported?: string[] } | undefined;
+      const endpoint = document?.revocation_endpoint;
+      // RFC 7009 §2: the token and client secret only travel over HTTPS.
+      if (typeof endpoint !== "string" || new URL(endpoint).protocol !== "https:") return;
+      const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
+      const body = new URLSearchParams({ token: connection.tokens.refresh_token ?? connection.tokens.access_token });
+      // Chosen from revocation metadata alone (RFC 8414 §2 defaults to Basic), not the token endpoint hint.
+      const advertised = document?.revocation_endpoint_auth_methods_supported;
+      const methods = advertised?.length ? advertised : ["client_secret_basic"];
+      if (client.client_secret && methods.includes("client_secret_basic")) {
+        // RFC 6749 §2.3.1: form-encode each credential before joining them.
+        const encode = (value: string) => new URLSearchParams({ "": value }).toString().slice(1);
+        headers.set("authorization", `Basic ${btoa(`${encode(client.client_id)}:${encode(client.client_secret)}`)}`);
+      } else {
+        body.set("client_id", client.client_id);
+        if (client.client_secret && methods.includes("client_secret_post")) body.set("client_secret", client.client_secret);
+      }
+      await fetch(endpoint, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(10_000) });
     } catch {
       // Revocation is best-effort; local token deletion still disconnects the agent.
     }
@@ -338,6 +367,7 @@ export class McpOAuthStore {
   async begin(agent: string, server: string, url: string, staticClient?: McpStaticOAuthClient, scope: CredentialScope = TEAM, onComplete?: (targetId: string) => Promise<void>, actor?: AuditActor, returnTo?: string, persist?: () => Promise<void>): Promise<{ state: string; authorizationUrl: string }> {
     if (!this.credentials) throw new Error("The host scoped credential store is unavailable");
     this.failures.delete(this.failureKey(agent, url, scope));
+    this.evictExpired();
     const info = await discoverOAuthServerInfo(url, { fetchFn: oauthFetch });
     const preRegistered = staticClient;
     const identity = { url, clientId: staticClient?.clientId };
@@ -378,10 +408,15 @@ export class McpOAuthStore {
     return { state, authorizationUrl: auth.authorizationUrl.toString() };
   }
 
+  private evictExpired(): void {
+    for (const [state, flow] of this.pending) if (flowExpired(flow)) this.pending.delete(state);
+  }
+
   cancel(state: string): PendingOAuthFlow | undefined {
     const pending = this.pending.get(state);
     this.pending.delete(state);
-    return pending && Date.now() - pending.createdAt <= 10 * 60 * 1000 ? pending : undefined;
+    this.evictExpired();
+    return pending && !flowExpired(pending) ? pending : undefined;
   }
 
   async finish(state: string, code: string, onConnected?: (flow: PendingOAuthFlow) => void): Promise<PendingOAuthFlow> {
@@ -522,6 +557,7 @@ export class McpOAuthStore {
     let expiresIn: number | undefined;
     let issued = false;
     let saved = false;
+    const client = this.currentClient(agent, server, connection);
     try {
       const fetchFn: typeof fetch = async (input, init) => {
         refused = undefined;
@@ -545,14 +581,14 @@ export class McpOAuthStore {
         const metadata = await discoverAuthorizationServerMetadata(connection.authorizationServerUrl, { fetchFn });
         controller.signal.throwIfAborted();
         requested = true;
-        return refreshAuthorization(connection.authorizationServerUrl, { metadata, clientInformation: connection.client, refreshToken: connection.tokens.refresh_token!, resource: this.resource(agent, server), fetchFn });
+        return refreshAuthorization(connection.authorizationServerUrl, { metadata, clientInformation: client, refreshToken: connection.tokens.refresh_token!, resource: this.resource(agent, server), fetchFn });
       })();
       const tokens = await withTimeout(refreshing, 30_000, "OAuth refresh timed out");
       issued = true;
       const issuedAt = new Date().toISOString();
       const latest = await unchanged();
       if (!latest) return { reason: "not_connected", scope: scope.type };
-      await this.write(agent, server, { ...connection, ...(latest.account ? { account: latest.account } : {}), tokens, issuedAt, expiresAt: expiry(tokens), state: "connected" }, scope);
+      await this.write(agent, server, { ...connection, client, ...(latest.account ? { account: latest.account } : {}), tokens, issuedAt, expiresAt: expiry(tokens), state: "connected" }, scope);
       saved = true;
       return { token: tokens.access_token, scope: scope.type };
     } catch (error) {

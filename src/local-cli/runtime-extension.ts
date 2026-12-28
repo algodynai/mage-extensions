@@ -18,12 +18,11 @@ function pickPath(local: unknown, readGlobal: () => unknown) {
 export type CliRuntime = Omit<AgentRuntime, "id" | "displayName" | "singleUserOnly" | "validateAgentConfig">;
 
 export function defineCliRuntime<Runtime extends CliRuntime>(
-  { id, displayName, command, description, readPath: choosePath = pickPath }: {
+  { id, displayName, command, description }: {
     id: string;
     displayName: string;
     command: string;
     description: string;
-    readPath?(local: unknown, readGlobal: () => unknown): unknown;
   },
   build: (cli: {
     /** The CLI of the global config; `undefined` when it is not installed. */
@@ -35,7 +34,7 @@ export function defineCliRuntime<Runtime extends CliRuntime>(
   let host: { getConfig(): ExtensionConfig } | undefined;
   const pathOf = (extensions: Record<string, unknown> | undefined) =>
     (extensions?.[id] as { path?: unknown } | undefined)?.path;
-  const readPath = (agent?: RuntimeAgent) => choosePath(pathOf(agent?.extensions), () => pathOf(host?.getConfig().extensions));
+  const readPath = (agent?: RuntimeAgent) => pickPath(pathOf(agent?.extensions), () => pathOf(host?.getConfig().extensions));
   // Not async: another promise layer would delay the abort check after the lookup.
   const resolveBinary = (path: unknown) =>
     path === undefined || typeof path === "string" ? findBinary(command, path) : undefined;

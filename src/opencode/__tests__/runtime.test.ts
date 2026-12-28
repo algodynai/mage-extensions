@@ -204,7 +204,9 @@ test("resumes a saved OpenCode session without replay and recovers once if it go
     "Checking. ", "Hel", "lo!", "Checking. ", "Hel", "lo!",
   ]);
   meta.set("cliSession", { runtime: "opencode", id: "gone" });
-  expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+  expect(await runtime.run(params)).toEqual({
+    text: "_Note: the previous OpenCode session was not found; started a new one._\n\nHello!",
+  });
   expect(writes).toEqual([{ runtime: "opencode", id: "fresh" }, undefined, { runtime: "opencode", id: "fresh" }]);
   expect(history.filter(({ type }) => type === "user")).toHaveLength(3);
   expect(events.filter((event) => event.type === "text" && event.data.startsWith("_Note"))).toEqual([

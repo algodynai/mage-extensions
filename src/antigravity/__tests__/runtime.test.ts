@@ -173,15 +173,15 @@ test("resumes across runtime instances with a fresh bridge token and recovers a 
 
   first.meta.set("cliSession", { runtime: "antigravity", id: "gone" });
   second.events.length = 0;
-  expect(await second.runtime.run(second.params)).toEqual({
-    text: "_Note: the previous Antigravity session was not found; started a new one._\n\nHello!",
-  });
+  const recovered = await second.runtime.run(second.params);
   expect(first.writes).toEqual([
     { runtime: "antigravity", id: "session-1" }, undefined, { runtime: "antigravity", id: "session-1" },
   ]);
-  expect(second.events.flatMap((event) => event.type === "text" ? [event.data] : []).join("")).toBe(
+  const streamed = second.events.flatMap((event) => event.type === "text" ? [event.data] : []).join("");
+  expect(streamed).toBe(
     "_Note: the previous Antigravity session was not found; started a new one._\n\nHello!",
   );
+  expect(recovered).toEqual({ text: streamed });
 
   const submitted = await requests();
   expect(submitted.filter(({ method }) => method === "argv").map(({ args }) => args)).toEqual(

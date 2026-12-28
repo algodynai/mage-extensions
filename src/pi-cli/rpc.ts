@@ -17,6 +17,7 @@ type PendingSteer = {
   command: "steer" | "clear_queue";
   resolve(result: SteerResult): void;
 };
+const settlementGraceMs = 3000;
 
 export class PiRpcTurn {
   promptError?: string;
@@ -24,6 +25,7 @@ export class PiRpcTurn {
   private nextId = 0;
   private ended = false;
   private promptAcknowledged = false;
+  private settlementDeadline?: NodeJS.Timeout;
   private readonly pending = new Map<string, PendingSteer>();
 
   constructor(private readonly onReady: () => void, private readonly signal: AbortSignal) {}
@@ -83,14 +85,27 @@ export class PiRpcTurn {
   }
 
   private closeWhenSettled() {
-    if (!this.ended || this.pending.size !== 0) return;
-    this.stdin?.end();
+    if (!this.ended) return;
+    if (this.pending.size === 0) {
+      this.finish();
+    } else {
+      this.settlementDeadline ??= setTimeout(() => this.finish(), settlementGraceMs).unref();
+    }
+  }
+
+  private finish() {
+    clearTimeout(this.settlementDeadline);
+    this.settlementDeadline = undefined;
+    for (const pending of this.pending.values()) pending.resolve("rejected");
+    this.pending.clear();
+    const stdin = this.stdin;
     this.stdin = undefined;
+    stdin?.end();
   }
 
   exited() {
     this.ended = true;
-    for (const pending of this.pending.values()) pending.resolve("rejected");
-    this.pending.clear();
+    this.stdin = undefined;
+    this.finish();
   }
 }

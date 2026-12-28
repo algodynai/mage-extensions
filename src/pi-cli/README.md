@@ -18,7 +18,7 @@ reasoning: low
 
 Set `model.model` to `default` to use Pi's configured default. A provider is optional for model IDs Pi can resolve on its own. Pi accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, and clamps the level to the model's capabilities.
 
-Set `extensions.pi-cli.path` in `mage.json` to select an executable. The same setting in `agent.yaml` takes precedence for that agent. Without a configured path, Mage searches the gateway PATH, then the login-shell PATH.
+Set `extensions.pi-cli.path` in `mage.json` to select an executable. A nonblank setting in `agent.yaml` takes precedence for that agent. Without a configured path, Mage searches the gateway PATH, then the login-shell PATH.
 
 ```json
 {

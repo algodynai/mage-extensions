@@ -271,7 +271,9 @@ if (args.includes("--resume")) {
   const { runtime, params, events, history, sessionMeta } = await setup();
   sessionMeta.set("cliSession", { runtime: "claude-code", id: "session-gone" });
   params.message = "Try again.";
-  expect(await runtime.run(params)).toEqual({ text: "Fresh reply" });
+  expect(await runtime.run(params)).toEqual({
+    text: "_Note: the previous Claude Code session was not found; started a new one._\n\nFresh reply",
+  });
   const attempts = (await readFile(join(dir, "attempts.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
   expect(attempts.map(({ args, input }) => [args.includes("--resume"), input])).toEqual([
     [true, "Try again."], [false, "Try again."],
