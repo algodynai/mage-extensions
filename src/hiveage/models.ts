@@ -536,61 +536,6 @@ export const ListTrashParamsSchema = z.object({
   page: z.number().int().min(1).optional().default(1),
 });
 
-export const ListInvoicesResponseSchema = z.object({
-  invoices: z.array(InvoiceSchema).default([]),
-});
-export const GetInvoiceResponseSchema = z.object({
-  invoice: InvoiceSchema,
-});
-export const CreateInvoiceResponseSchema = GetInvoiceResponseSchema;
-export const SearchInvoicesResponseSchema = ListInvoicesResponseSchema;
-
-export const ListRecurringInvoicesResponseSchema = z.object({
-  recurringInvoices: z.array(RecurringInvoiceSchema).default([]),
-});
-export const GetRecurringInvoiceResponseSchema = z.object({
-  recurringInvoice: RecurringInvoiceSchema,
-});
-export const CreateRecurringInvoiceResponseSchema = GetRecurringInvoiceResponseSchema;
-export const SearchRecurringInvoicesResponseSchema = ListRecurringInvoicesResponseSchema;
-
-export const ListEstimatesResponseSchema = z.object({
-  estimates: z.array(EstimateSchema).default([]),
-});
-export const GetEstimateResponseSchema = z.object({
-  estimate: EstimateSchema,
-});
-export const CreateEstimateResponseSchema = GetEstimateResponseSchema;
-export const SearchEstimatesResponseSchema = ListEstimatesResponseSchema;
-
-export const ListPaymentsResponseSchema = z.object({
-  payments: z.array(PaymentSchema).default([]),
-});
-export const GetPaymentResponseSchema = z.object({
-  payment: PaymentSchema,
-});
-export const CreatePaymentResponseSchema = GetPaymentResponseSchema;
-
-export const ListItemsResponseSchema = z.object({
-  itemCategories: z.array(ItemDetailSchema).default([]),
-});
-export const GetItemResponseSchema = z.object({
-  itemCategory: ItemDetailSchema,
-});
-export const SearchItemsResponseSchema = ListItemsResponseSchema;
-
-export const ListConnectionsResponseSchema = z.object({
-  networks: z.array(ConnectionSchema).default([]),
-});
-export const GetConnectionResponseSchema = z.object({
-  network: ConnectionSchema,
-});
-export const SearchConnectionsResponseSchema = ListConnectionsResponseSchema;
-
-export const ListTrashResponseSchema = z.object({
-  trash: z.array(TrashItemSchema).default([]),
-});
-
 export function addInvoiceUrl(invoice: Invoice, subdomain: string): Invoice {
   return invoice.hashKey
     ? { ...invoice, invoiceUrl: `https://${subdomain}.hiveage.com/invs/${invoice.hashKey}` }
