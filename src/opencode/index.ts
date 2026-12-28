@@ -2,27 +2,23 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
+import { UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent, RuntimeSteerImage } from "../local-cli/runtime.js";
-import { defineToolExtension } from "../tool-extension.js";
+import type { RuntimeSteerImage } from "../local-cli/runtime.js";
 import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, listSessionModels, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
 import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "opencode";
 const displayName = "OpenCode";
 const loginCommand = "opencode auth login";
-const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
 const initializeSchema = acpImageCapabilitiesSchema.extend({
   _meta: z.object({ steering: z.object({ supported: z.boolean().optional() }).optional() }).optional(),
 });
 const steerResultSchema = z.object({ outcome: z.literal("injected") });
-type ExtensionConfig = { extensions?: Record<string, unknown> };
-
 async function waitToResume(signal: AbortSignal) {
   signal.throwIfAborted();
   await new Promise<void>((resolve) => {
@@ -38,27 +34,13 @@ async function waitToResume(signal: AbortSignal) {
 }
 
 export function createOpenCodeExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
   const activeTurns = new WeakMap<object, { client: ReturnType<typeof startAcp>; sessionId: string; image: boolean }>();
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string" ? findBinary(id, path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: id,
     description: "Run an agent on the OpenCode CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
     async steer(handle, message, images?: RuntimeSteerImage[]) {
       const active = activeTurns.get(handle as object);
@@ -74,17 +56,10 @@ export function createOpenCodeExtension() {
       }
     },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.opencode.path must point to an executable file"] };
-    },
     async status() {
       let binaryPath: string | undefined;
       const version = await probe(4000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return undefined;
         binaryPath = binary.path;
         const result = await runCli(binary, ["--version"], { signal });
@@ -96,7 +71,7 @@ export function createOpenCodeExtension() {
     },
     async listModels() {
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return [];
         return withAcpProbe(binary, { id, args: ["acp"] }, signal,
           (client, cwd) => listSessionModels(client, cwd, "session/delete"));
@@ -104,15 +79,8 @@ export function createOpenCodeExtension() {
     },
     async run(params) {
       const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.opencode.path ${redact(configured, params.env)}` : "extensions.opencode.path";
-        throw new UserFacingError(`OpenCode is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
@@ -246,12 +214,7 @@ export function createOpenCodeExtension() {
       }
       return turn.reply();
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createOpenCodeExtension();

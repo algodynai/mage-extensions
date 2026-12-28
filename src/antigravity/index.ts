@@ -4,22 +4,18 @@ import { delimiter, join } from "node:path";
 import { z } from "zod";
 import { acpPrompt, AcpError, AcpExited, choices, configOption, listSessionModels, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
+import { UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
-import { defineToolExtension } from "../tool-extension.js";
 import { parseUsage } from "./usage.js";
 import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "antigravity";
 const displayName = "Antigravity";
 const loginCommand = "agy acp --login";
 const acpArgs = ["acp", "--disable-telemetry"];
-const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
-type ExtensionConfig = { extensions?: Record<string, unknown> };
 /** The first `agy` that understands `-p /usage`; older ones would send it to the model as a prompt. */
 const minUsageVersion = [1, 1, 11];
 const usageArgs = ["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"];
@@ -37,39 +33,18 @@ const atLeast = (version: string, minimum: number[]) => {
 export function createAntigravityExtension(options: { usageDeadlineMs?: number } = {}) {
   const usageDeadlineMs = options.usageDeadlineMs ?? 95_000;
   const versionCache = new Map<string, boolean>();
-  let host: { getConfig(): ExtensionConfig } | undefined;
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string" ? findBinary("agy", path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: "agy",
     description: "Run an agent on the Antigravity CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.antigravity.path must point to an executable file"] };
-    },
     async status() {
       let binaryPath: string | undefined;
       const version = await probe(4000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return undefined;
         binaryPath = binary.path;
         const result = await runCli(binary, ["--version"], { signal });
@@ -81,7 +56,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
     },
     async quota(signal?: AbortSignal) {
       try {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal?.aborted) return undefined;
         const { mtimeMs, size } = await stat(binary.path);
         const cacheKey = `${binary.path}:${mtimeMs}:${size}`;
@@ -117,7 +92,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
     },
     async listModels() {
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return [];
         return withAcpProbe(binary, { id, args: acpArgs }, signal,
           (client, cwd) => listSessionModels(client, cwd, "session/close"));
@@ -125,15 +100,8 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
     },
     async run(params) {
       const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.antigravity.path ${redact(configured, params.env)}` : "extensions.antigravity.path";
-        throw new UserFacingError(`Antigravity is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
@@ -238,12 +206,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       }
       return reply;
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createAntigravityExtension();

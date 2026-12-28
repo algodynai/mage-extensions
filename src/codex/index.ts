@@ -1,57 +1,31 @@
 import { z } from "zod";
-import { defineToolExtension } from "../tool-extension.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
+import type { RuntimeModel } from "../local-cli/runtime.js";
 import { startAppServer } from "./app-server.js";
 import { runCodex, steerCodex } from "./run.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "codex";
 const displayName = "Codex";
 const loginCommand = "codex login";
-const configSchema = z.object({ path: z.string().optional() });
 const modelPageSchema = z.object({
   data: z.array(z.object({ model: z.string(), displayName: z.string(), hidden: z.boolean().optional() })),
   nextCursor: z.string().nullish(),
 });
-type ExtensionConfig = { extensions?: Record<string, unknown> };
 
 export function createCodexExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string"
-    ? findBinary(id, path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: id,
     description: "Run an agent on the Codex CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
     steer: steerCodex,
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.codex.path must point to an executable file"] };
-    },
     async status() {
       const signal = AbortSignal.timeout(4000);
-      const binary = await resolveBinary(readPath());
+      const binary = await cli.findCli();
       if (!binary) return { installed: false, loginCommand };
       const [versionResult, auth] = await Promise.all([
         runCli(binary, ["--version"], { signal }),
@@ -69,7 +43,7 @@ export function createCodexExtension() {
     async listModels() {
       const defaults: RuntimeModel[] = [{ id: "default", label: "CLI default" }];
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return defaults;
         const server = startAppServer(binary, {});
         signal.addEventListener("abort", server.terminate, { once: true });
@@ -94,24 +68,11 @@ export function createCodexExtension() {
       }).catch(() => defaults) ?? defaults;
     },
     async run(params) {
-      const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const path = readPath(params.agent);
-      const binary = await resolveBinary(path);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = path === undefined ? "PATH | login-shell PATH"
-          : typeof path === "string" ? `extensions.codex.path ${redact(path, params.env)}` : "extensions.codex.path";
-        throw new UserFacingError(`Codex is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       return runCodex(binary, params);
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createCodexExtension();

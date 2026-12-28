@@ -3,13 +3,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { defineToolExtension } from "../tool-extension.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli, type CliInput } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
+import type { RuntimeModel } from "../local-cli/runtime.js";
 import { ClaudeTurn } from "./events.js";
 import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "claude-code";
 const displayName = "Claude Code";
@@ -17,7 +16,6 @@ const loginCommand = "claude auth login";
 const signedOut = /not logged in|please run \/login|claude auth login|session expired|invalid api key/i;
 const missingSession = /no conversation found with session id:/i;
 const efforts = new Set(["low", "medium", "high", "xhigh", "max"]);
-const configSchema = z.object({ path: z.string().optional() });
 const sessionSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const authStatusSchema = z.object({ loggedIn: z.boolean() });
 const controlResponseSchema = z.object({
@@ -55,43 +53,19 @@ function cliModels(entries: { value: string; displayName: string; resolvedModel?
   return [...models.values()];
 }
 
-type ExtensionConfig = { extensions?: Record<string, unknown> };
-
 export function createClaudeCodeExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string"
-    ? findBinary("claude", path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: "claude",
     description: "Run an agent on the Claude Code CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model.model }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.claude-code.path must point to an executable file"] };
-    },
     async status() {
       // Leave time for runCli's shutdown escalation within the gateway's status deadline.
       const signal = AbortSignal.timeout(4000);
-      const binary = await resolveBinary(readPath());
+      const binary = await cli.findCli();
       if (!binary) return { installed: false, loginCommand };
       const [versionResult, auth] = await Promise.all([
         runCli(binary, ["--version"], { signal }),
@@ -113,7 +87,7 @@ export function createClaudeCodeExtension() {
       // Stops the CLI as soon as it has answered.
       const controller = new AbortController();
       return await probe(5000, async (deadline) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || deadline.aborted) return fallbackModels;
         const requestId = randomUUID();
         let models: RuntimeModel[] | undefined;
@@ -146,16 +120,8 @@ export function createClaudeCodeExtension() {
       }).catch(() => fallbackModels) ?? fallbackModels;
     },
     async run(params) {
-      if (params.abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (params.abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.claude-code.path ${redact(configured, params.env)}`
-          : "extensions.claude-code.path";
-        throw new UserFacingError(`Claude Code is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const savedSession = sessionSchema.safeParse(await params.host.sessionMeta.read("cliSession"));
       const { text, renderedContext } = await params.host.systemPrompt();
       const attachments = params.attachments?.length
@@ -238,12 +204,7 @@ export function createClaudeCodeExtension() {
         if (temporaryDir) await rm(temporaryDir, { recursive: true, force: true });
       }
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createClaudeCodeExtension();

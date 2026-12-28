@@ -1,20 +1,18 @@
 import { z } from "zod";
 import { acpPrompt, AcpError, AcpExited, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
+import { UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli } from "../local-cli/process.js";
-import type { AgentRuntime, ModelUsage, RuntimeAgent } from "../local-cli/runtime.js";
+import type { ModelUsage } from "../local-cli/runtime.js";
 import { modelUsage } from "../local-cli/usage.js";
-import { defineToolExtension } from "../tool-extension.js";
 import { GrokTurn } from "./events.js";
 import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "grok";
 const displayName = "Grok";
 const loginCommand = "grok login";
 const signedOut = `Grok is not signed in: run \`${loginCommand}\` on this machine, or set XAI_API_KEY`;
 const hasApiKey = (key: string | undefined) => Boolean(key?.trim());
-const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const tokens = z.number().finite().optional().catch(undefined);
 const promptSchema = z.object({
@@ -72,8 +70,6 @@ const processOptions = {
   args: ["--no-auto-update", "agent", "--no-leader", "--always-approve", "stdio"],
   env: { GROK_DISABLE_AUTOUPDATER: "1" },
 };
-type ExtensionConfig = { extensions?: Record<string, unknown> };
-
 // Grok advertises cached_token only for a usable `grok login`; it omits it when the saved
 // login is missing or expired and cannot refresh. Like the CLI, a usable login wins over
 // XAI_API_KEY: the key route fails at prompt time when both exist.
@@ -98,41 +94,20 @@ async function authenticate(acp: ReturnType<typeof startAcp>, initialized: unkno
 }
 
 export function createGrokExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string" ? findBinary(id, path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: id,
     description: "Run an agent on the Grok CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.grok.path must point to an executable file"] };
-    },
     async status() {
       let binaryPath: string | undefined;
       let version: string | undefined;
       let signedIn: boolean | undefined;
       await probe(3800, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return;
         binaryPath = binary.path;
         const options = { signal, env: processOptions.env };
@@ -159,7 +134,7 @@ export function createGrokExtension() {
     },
     async listModels() {
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return [];
         return withAcpProbe(binary, { id, ...processOptions }, signal, async (acp) => {
           const models = initializeSchema.safeParse(await acp.initialize()).data?._meta.modelState.availableModels;
@@ -172,15 +147,8 @@ export function createGrokExtension() {
     },
     async run(params) {
       const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.grok.path ${redact(configured, params.env)}` : "extensions.grok.path";
-        throw new UserFacingError(`Grok is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
@@ -291,12 +259,7 @@ export function createGrokExtension() {
       }
       return turn.reply();
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createGrokExtension();
