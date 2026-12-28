@@ -139,7 +139,9 @@ test("resumes without replay and starts fresh once for either missing-session re
   await runtime.run(params);
   for (const id of ["gone-fs", "gone-params"]) {
     meta.set("cliSession", { runtime: "grok", id });
-    expect(await runtime.run(params)).toEqual({ text: "Hello!" });
+    expect(await runtime.run(params)).toEqual({
+      text: "_Note: the previous Grok session was not found; started a new one._\n\nHello!",
+    });
   }
   expect(writes).toEqual([
     { runtime: "grok", id: "fresh" },

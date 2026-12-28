@@ -28,11 +28,6 @@ export function createPiCliExtension() {
     displayName,
     command: "pi",
     description: "Run an agent on the Pi CLI installed on this device",
-    // An agent path wins even when it is blank; the global config is read either way.
-    readPath: (local, readGlobal) => {
-      const global = readGlobal();
-      return local === undefined ? global : local;
-    },
   }, (cli) => ({
     capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
     async steer(handle, message, images?: RuntimeSteerImage[]) {
@@ -129,10 +124,13 @@ export function createPiCliExtension() {
           || exitReason({ code, errorCode });
         throw new UserFacingError(`Pi CLI failed: ${redact(detail, params.env)}`);
       }
+      const reply = turn.text;
       if (savedSession && result.stderr.includes(`No project session found with id '${sessionId}';`)) {
-        params.onEvent({ type: "text", data: "\n\n_Note: the previous Pi session was not found; started a new one._" });
+        const note = `${reply ? "\n\n" : ""}_Note: the previous Pi session was not found; started a new one._`;
+        params.onEvent({ type: "text", data: note });
+        return { text: reply + note };
       }
-      return { text: turn.text };
+      return { text: reply };
     },
   } satisfies CliRuntime));
 }

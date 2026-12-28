@@ -170,6 +170,7 @@ export function createGrokExtension() {
       });
       let modelUsed: string | undefined;
       let stopReason: string | undefined;
+      let note = "";
       let usage: ModelUsage | undefined;
       let openingSession = false;
       let diagnostics: Awaited<ReturnType<typeof acp.close>>;
@@ -205,7 +206,10 @@ export function createGrokExtension() {
         if (!sessionId) {
           ({ sessionId } = newSessionSchema.parse(await acp.request("session/new", sessionParams)));
           await params.host.sessionMeta.write("cliSession", { runtime: id, id: sessionId });
-          if (saved) params.onEvent({ type: "text", data: "_Note: the previous Grok session was not found; started a new one._\n\n" });
+          if (saved) {
+            note = "_Note: the previous Grok session was not found; started a new one._\n\n";
+            params.onEvent({ type: "text", data: note });
+          }
         }
         openingSession = false;
         abortSignal.throwIfAborted();
@@ -239,7 +243,8 @@ export function createGrokExtension() {
         turn.history({ type: "meta", provider: id, model: modelUsed, stopReason, usage });
         turn.history({ type: "turn_end" });
       }
-      if (abortSignal.aborted || stopReason === "cancelled") return { ...turn.reply(), aborted: true };
+      const reply = { text: note + turn.reply().text };
+      if (abortSignal.aborted || stopReason === "cancelled") return { ...reply, aborted: true };
       if (failure) {
         const { error } = failure;
         if (error instanceof UserFacingError) throw error;
@@ -257,7 +262,7 @@ export function createGrokExtension() {
         const details = (generic ? stderr : message) || message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`Grok failed: ${redactDiagnostic(details, mcp?.token, params.env)}`);
       }
-      return turn.reply();
+      return reply;
     },
   } satisfies CliRuntime));
 }

@@ -180,14 +180,16 @@ export function createClaudeCodeExtension() {
           return { ...result, turn, failed: result.code !== 0 || !!result.errorCode || turn.failure !== undefined };
         };
         let completed = await attempt(savedSession.data?.id);
+        let note = "";
         if (savedSession.success && !completed.aborted && completed.failed && !completed.turn.hasContent &&
             [completed.turn.failure, completed.stderr].some((value) => value && missingSession.test(value))) {
           await params.host.sessionMeta.write("cliSession", undefined);
-          params.onEvent({ type: "text", data: "_Note: the previous Claude Code session was not found; started a new one._\n\n" });
+          note = "_Note: the previous Claude Code session was not found; started a new one._\n\n";
+          params.onEvent({ type: "text", data: note });
           completed = await attempt();
         }
         const { code, errorCode, stderr, turn } = completed;
-        const reply = turn.reply();
+        const reply = { text: note + turn.reply().text };
         turn.finish();
         if (completed.aborted) return { ...reply, aborted: true };
         if (completed.failed) {

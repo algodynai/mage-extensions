@@ -222,7 +222,9 @@ reply("A fresh answer.");
 
   const resumed = await setup();
   resumed.sessionMeta.set("cliSession", { runtime: "pi-cli", id: "session-missing" });
-  expect(await resumed.runtime.run(resumed.params)).toEqual({ text: "A fresh answer." });
+  expect(await resumed.runtime.run(resumed.params)).toEqual({
+    text: "A fresh answer.\n\n_Note: the previous Pi session was not found; started a new one._",
+  });
   expect(resumed.events).toEqual([
     { type: "text", data: "A fresh answer." },
     { type: "text", data: "\n\n_Note: the previous Pi session was not found; started a new one._" },
@@ -381,7 +383,7 @@ test("passes a model chosen in the model picker to Pi unchanged", async () => {
   expect(await runtime.run(params)).toEqual({ text: "pi-cli/gpt-4o-mini" });
 });
 
-test("finds Pi on the login-shell PATH and accepts a providerless model override", async () => {
+test("falls back from blank paths to the login-shell PATH and accepts a providerless model override", async () => {
   const gatewayPath = join(dir, "gateway-bin");
   await mkdir(gatewayPath);
   await symlink(process.execPath, join(gatewayPath, "node"));
@@ -397,7 +399,8 @@ const model = args[args.indexOf("--model") + 1];
 const thinking = args[args.indexOf("--thinking") + 1];
 reply(model + ":" + thinking);
 `);
-  const { runtime, params } = await setup({});
+  const { runtime, params } = await setup({ path: "" });
+  params.agent.extensions = { "pi-cli": { path: "" } };
   params.agent.model = { provider: "fixture", model: "fixture-v1" };
   params.model = { model: "other-model" };
   params.thinkLevel = "off";
@@ -549,6 +552,35 @@ test.each([
   ]);
 });
 
+test.each(["steer", "clear_queue"])("finishes a settled Pi turn when the %s reply is dropped", async (dropped) => {
+  await fakePi(`
+    lines.on("line", (line) => {
+      const { id, type } = JSON.parse(line);
+      if (type === "steer") emit({ type: "agent_settled" });
+      if (type === "${dropped}") reply("Final answer.");
+      else emit({ id, type: "response", command: "steer", success: true, data: { disposition: "queued" } });
+    });
+  `);
+  const { runtime, params } = await setup();
+  let delivery: Promise<string> | undefined;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const result = await runtime.run({
+      ...params,
+      abortSignal: AbortSignal.timeout(4000),
+      onSessionHandle(handle) { delivery = runtime.steer(handle, "Too close to the end"); },
+      onEvent(event) {
+        if (event.type === "text" && event.data === "Final answer.") vi.advanceTimersByTime(5000);
+      },
+    });
+    expect(result).toEqual({ text: "Final answer." });
+    expect(delivery && await delivery).toBe("rejected");
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("cancels headless Pi dialogs and leaves notifications unanswered", async () => {
   await fakePi(`
     let replies = 0;
@@ -612,14 +644,10 @@ test.each([
   });
 });
 
-test("rejects a blank agent path instead of falling back to the valid global path", async () => {
+test.each(["", "   "])("falls back from a blank agent path (%j) to the valid global path", async (path) => {
   await fakePi('reply("Done.");');
   const { runtime, params } = await setup();
-  params.agent.extensions = { "pi-cli": { path: "   " } };
-  expect(runtime.validateAgentConfig(params.agent)).toEqual({
-    valid: false, errors: ["extensions.pi-cli.path must point to an executable file"],
-  });
-  await expect(runtime.run(params)).rejects.toMatchObject({
-    message: "Pi CLI is not installed (looked in: extensions.pi-cli.path    )",
-  });
+  params.agent.extensions = { "pi-cli": { path } };
+  expect(runtime.validateAgentConfig(params.agent)).toEqual({ valid: true, errors: [] });
+  expect(await runtime.run(params)).toEqual({ text: "Done." });
 });

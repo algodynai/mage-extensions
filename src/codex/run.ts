@@ -121,6 +121,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
   if (abortSignal.aborted) stop();
   let modelUsed: string | undefined;
   let stopReason: string | undefined;
+  let note = "";
   let failed: { error: unknown } | undefined;
   let aborted = false;
   let diagnostics: Awaited<ReturnType<typeof server.close>>;
@@ -142,7 +143,8 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
           abortSignal.throwIfAborted();
           if (!(error instanceof Error && missingRollout.test(error.message))) throw error;
           await params.host.sessionMeta.write("cliSession", undefined);
-          params.onEvent({ type: "text", data: "_Note: the previous Codex thread was not found; started a new one._\n\n" });
+          note = "_Note: the previous Codex thread was not found; started a new one._\n\n";
+          params.onEvent({ type: "text", data: note });
           return start();
         })
       : await start();
@@ -195,5 +197,6 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     if (isUnauthorized({ message: detail })) throw signedOutError();
     throw new UserFacingError(`Codex failed: ${redact(mcp?.token ? detail.replaceAll(mcp.token, "[REDACTED]") : detail, params.env)}`);
   }
-  return aborted ? { ...events.reply(), aborted: true } : events.reply();
+  const reply = { text: note + events.reply().text };
+  return aborted ? { ...reply, aborted: true } : reply;
 }

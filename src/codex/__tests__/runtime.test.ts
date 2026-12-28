@@ -146,7 +146,7 @@ test("starts a fresh thread after a rollout miss and records the user once", asy
   expect(stream).toEqual([
     { type: "text", data: "_Note: the previous Codex thread was not found; started a new one._\n\n" },
   ]);
-  expect(result).toEqual({ text: "" });
+  expect(result).toEqual({ text: "_Note: the previous Codex thread was not found; started a new one._\n\n" });
   expect(meta.get("cliSession")).toEqual({ runtime: "codex", id: "thread-fixture" });
 });
 
