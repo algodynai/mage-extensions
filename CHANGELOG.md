@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- MCP: escape `<` inside the OAuth callback inline script, pick up rotated static OAuth `clientSecret` values on token refresh, authenticate confidential OAuth clients per RFC 7009 (HTTPS-only, no redirects, RFC 6749 Basic encoding) when disconnecting, lock per-agent cleanup during shared catalog removal, and evict expired pending OAuth flows on `begin()` and `cancel()`.
+- Local CLIs: add a bounded post-settlement deadline for pending Pi CLI steer/clear RPC replies so settled turns cannot hang, treat blank `extensions.pi-cli.path` as unset like the other five CLIs, and persist the "previous session was not found" recovery notice in returned replies across all six CLIs.
 - Return Firecrawl target-site failures as HTTP 422 immediately, with upstream error details (ALG-703).
 - Return HTTP 400 and log a warning when a Google Calendar tool rejects invalid input (ALG-728).
 - Expose Yoplai bridge tools directly in OpenCode, disable OpenCode's built-in subagent, and show actual arguments on Durable tool cards (ALG-989).
