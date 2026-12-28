@@ -10,7 +10,6 @@ import {
   exchangeAuthorization,
   refreshAuthorization,
   registerClient,
-  selectClientAuthMethod,
   startAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationFull, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
@@ -305,17 +304,22 @@ export class McpOAuthStore {
       const metadata = await discoverAuthorizationServerMetadata(connection.authorizationServerUrl, { fetchFn: oauthFetch });
       const document = metadata as { revocation_endpoint?: unknown; revocation_endpoint_auth_methods_supported?: string[] } | undefined;
       const endpoint = document?.revocation_endpoint;
-      if (typeof endpoint !== "string") return;
+      // RFC 7009 §2: the token and client secret only travel over HTTPS.
+      if (typeof endpoint !== "string" || new URL(endpoint).protocol !== "https:") return;
       const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
       const body = new URLSearchParams({ token: connection.tokens.refresh_token ?? connection.tokens.access_token });
-      // RFC 7009 §2.1: confidential clients authenticate, with the method chosen as for token requests.
-      const method = selectClientAuthMethod(client, document?.revocation_endpoint_auth_methods_supported ?? []);
-      if (method === "client_secret_basic") headers.set("authorization", `Basic ${btoa(`${client.client_id}:${client.client_secret}`)}`);
-      else {
+      // Chosen from revocation metadata alone (RFC 8414 §2 defaults to Basic), not the token endpoint hint.
+      const advertised = document?.revocation_endpoint_auth_methods_supported;
+      const methods = advertised?.length ? advertised : ["client_secret_basic"];
+      if (client.client_secret && methods.includes("client_secret_basic")) {
+        // RFC 6749 §2.3.1: form-encode each credential before joining them.
+        const encode = (value: string) => new URLSearchParams({ "": value }).toString().slice(1);
+        headers.set("authorization", `Basic ${btoa(`${encode(client.client_id)}:${encode(client.client_secret)}`)}`);
+      } else {
         body.set("client_id", client.client_id);
-        if (method === "client_secret_post" && client.client_secret) body.set("client_secret", client.client_secret);
+        if (client.client_secret && methods.includes("client_secret_post")) body.set("client_secret", client.client_secret);
       }
-      await fetch(endpoint, { method: "POST", headers, body, signal: AbortSignal.timeout(10_000) });
+      await fetch(endpoint, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(10_000) });
     } catch {
       // Revocation is best-effort; local token deletion still disconnects the agent.
     }
@@ -363,7 +367,7 @@ export class McpOAuthStore {
   async begin(agent: string, server: string, url: string, staticClient?: McpStaticOAuthClient, scope: CredentialScope = TEAM, onComplete?: (targetId: string) => Promise<void>, actor?: AuditActor, returnTo?: string, persist?: () => Promise<void>): Promise<{ state: string; authorizationUrl: string }> {
     if (!this.credentials) throw new Error("The host scoped credential store is unavailable");
     this.failures.delete(this.failureKey(agent, url, scope));
-    for (const [state, flow] of this.pending) if (flowExpired(flow)) this.pending.delete(state);
+    this.evictExpired();
     const info = await discoverOAuthServerInfo(url, { fetchFn: oauthFetch });
     const preRegistered = staticClient;
     const identity = { url, clientId: staticClient?.clientId };
@@ -404,9 +408,14 @@ export class McpOAuthStore {
     return { state, authorizationUrl: auth.authorizationUrl.toString() };
   }
 
+  private evictExpired(): void {
+    for (const [state, flow] of this.pending) if (flowExpired(flow)) this.pending.delete(state);
+  }
+
   cancel(state: string): PendingOAuthFlow | undefined {
     const pending = this.pending.get(state);
     this.pending.delete(state);
+    this.evictExpired();
     return pending && !flowExpired(pending) ? pending : undefined;
   }
 
