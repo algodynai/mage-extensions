@@ -60,9 +60,11 @@ function envHost(dir: string, behavior: { failWrites?: boolean } = {}) {
   return { calls, updateAgentEnv, read: () => fs.readFile(file, "utf8").then((text) => parseEnv(text), () => ({} as Record<string, string>)) };
 }
 
-async function setup(options: { env?: ((dir: string) => ReturnType<typeof envHost>) | false; mcp?: unknown; multiUser?: boolean; credentials?: ReturnType<typeof credentials> } = {}) {
+async function setup(options: { env?: ((dir: string) => ReturnType<typeof envHost>) | false; mcp?: unknown; catalog?: unknown; multiUser?: boolean; credentials?: ReturnType<typeof credentials> } = {}) {
   vi.stubEnv("BASE_URL", "");
   const dir = await dirs.make("mcp-oauth-app-");
+  const dataDir = options.catalog ? await dirs.make("mcp-oauth-catalog-") : dir;
+  if (options.catalog) await fs.writeFile(path.join(dataDir, "mcp.json"), JSON.stringify(options.catalog));
   const file = path.join(dir, "mcp.json");
   if (options.mcp) await fs.writeFile(file, JSON.stringify(options.mcp));
   const env = options.env === false ? undefined : options.env ? options.env(dir) : envHost(dir);
@@ -77,7 +79,7 @@ async function setup(options: { env?: ((dir: string) => ReturnType<typeof envHos
   });
   const extension = createMcpExtension(factory);
   await extension.start({
-    credentials: options.credentials ?? credentials(), audit: { record }, getDataDir: () => dir,
+    credentials: options.credentials ?? credentials(), audit: { record }, getDataDir: () => dataDir,
     getConfig: () => (options.multiUser ? { extensions: { multiUser: { enabled: true } } } : {}),
     getAgent: () => ({ id: "agent-a", workspaceDir: dir }),
     ...(env ? { updateAgentEnv: env.updateAgentEnv } : {}),
@@ -366,6 +368,92 @@ describe("secret storage on the server page", () => {
     expect(JSON.stringify(answer)).not.toContain("new-secret-2");
     expect((await t.disk()).mcpServers.slack.oauth).toEqual({ clientId: "cid-1", clientSecret: "${MCP_SLACK_CLIENT_SECRET}" });
     expect(await t.env!.read()).toEqual({ MCP_SLACK_CLIENT_SECRET: "new-secret-2" });
+    await t.cleanup();
+  });
+
+  it("uses the replacement secret on the next OAuth sign-in", async () => {
+    const { tokenRequests } = fakeProvider();
+    const t = await setup();
+    const started = await add(t, { oauth: { clientId: "cid-1", clientSecret: SECRET } });
+    const callback = (url: string, code: string) => t.call("GET /mcp/oauth/callback", { state: stateOf(url), code });
+    expect(await callback(started.authorizationUrl, "first-code")).toMatchObject({ status: 200 });
+
+    const replacement = "replacement-secret";
+    expect(await save(t, { clientId: "cid-1", clientSecret: replacement })).toMatchObject({ name: "slack" });
+    const again = await t.call("GET /mcp/oauth/authorize", { server: "slack", scope: "team" });
+    expect(await callback(again.redirect, "second-code")).toMatchObject({ status: 200 });
+    expect(tokenRequests).toHaveLength(2);
+    for (const [request, secret] of [[tokenRequests[0], SECRET], [tokenRequests[1], replacement]]) {
+      expect(request.includes(secret) || request.includes(Buffer.from(`cid-1:${secret}`).toString("base64"))).toBe(true);
+    }
+    await t.cleanup();
+  });
+
+  it("rolls back a failed replacement and lets a subsequent save succeed", async () => {
+    fakeProvider();
+    const t = await setup({ mcp: { mcpServers: { slack: entry("${MCP_SLACK_CLIENT_SECRET}") } } });
+    const original = await t.disk();
+    const oldEnv = { KEEP: "1", MCP_SLACK_CLIENT_SECRET: "original-secret" };
+    await fs.writeFile(path.join(t.dir, ".env"), "KEEP=1\nMCP_SLACK_CLIENT_SECRET=original-secret\n");
+    const realRename = fsSync.renameSync;
+    const rename = vi.spyOn(fsSync, "renameSync").mockImplementation((from, to) => {
+      if (to === path.join(t.dir, "mcp.json")) throw new Error("config write failed");
+      return realRename(from, to);
+    });
+    try {
+      expect(await save(t, { clientId: "failed-client", clientSecret: "failed-secret" })).toEqual({ status: 400, body: "config write failed" });
+    } finally {
+      rename.mockRestore();
+    }
+    expect(await t.disk()).toEqual(original);
+    expect(await t.env!.read()).toEqual(oldEnv);
+
+    expect(await save(t, { clientId: "next-client", clientSecret: "next-secret" })).toMatchObject({ name: "slack" });
+    expect((await t.disk()).mcpServers.slack.oauth).toEqual({ clientId: "next-client", clientSecret: "${MCP_SLACK_CLIENT_SECRET}" });
+    expect(await t.env!.read()).toEqual({ ...oldEnv, MCP_SLACK_CLIENT_SECRET: "next-secret" });
+    await t.cleanup();
+  });
+
+  it("queues shared enable and removal behind a pending secret save", async () => {
+    fakeProvider();
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const inHook = new Promise<void>((resolve) => { entered = resolve; });
+    const t = await setup({
+      catalog: { mcpServers: { docs: { url: "https://docs.example.test/mcp", headers: { "X-Test": "example" } } } },
+      mcp: { mcpServers: { slack: entry(), removeMe: { url: "https://remove.example.test/mcp" } } },
+      env: (dir) => {
+        const host = envHost(dir);
+        const update = host.updateAgentEnv.getMockImplementation()!;
+        host.updateAgentEnv.mockImplementation(async (agent, patch) => {
+          entered();
+          await gate;
+          return update(agent, patch);
+        });
+        return host;
+      },
+    });
+    const original = await t.disk();
+    const saving = save(t, { clientId: "next-client", clientSecret: "next-secret" });
+    await inHook;
+    const enabling = t.call("POST /mcp/servers/shared", { server: "docs" }, { enabled: true });
+    const removing = t.call("POST /mcp/servers/remove", { server: "removeMe" });
+    try {
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+      expect(await t.disk()).toEqual(original);
+    } finally {
+      release();
+      await Promise.all([saving, enabling, removing]);
+    }
+    expect(await saving).toMatchObject({ name: "slack" });
+    expect(await enabling).toMatchObject({ server: { name: "docs", enabled: true } });
+    expect(await removing).toEqual({ ok: true });
+    expect(await t.disk()).toEqual({
+      mcpServers: { slack: { ...entry(), oauth: { clientId: "next-client", clientSecret: "${MCP_SLACK_CLIENT_SECRET}" } } },
+      sharedServers: ["docs"],
+    });
+    expect(await t.env!.read()).toEqual({ MCP_SLACK_CLIENT_SECRET: "next-secret" });
     await t.cleanup();
   });
 
