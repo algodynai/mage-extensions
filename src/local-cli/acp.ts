@@ -110,7 +110,6 @@ export function startAcp(binary: CliBinary, options: {
   return {
     request,
     terminate,
-    notify: (method: string, params: object) => send({ method, params }),
     initialize: () => request("initialize", { protocolVersion: 1, clientCapabilities: {} }),
     /** Stops the turn: cancels a running prompt and kills the process if it lingers, else kills it now. */
     cancel(promptSessionId?: string) {
