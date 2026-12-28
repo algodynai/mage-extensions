@@ -31,6 +31,7 @@ describe.each([
         normalizeAttachments: async (files) => files,
       },
       onEvent: () => {},
+      onHistoryEvent: () => {},
     };
     await expect(runtime.run(params)).rejects.toThrow(`is not installed (looked in: extensions.${runtime.id}.path ${missing})`);
     expect(getConfig).not.toHaveBeenCalled();
