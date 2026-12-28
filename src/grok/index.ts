@@ -1,24 +1,19 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
-import { acpPrompt, AcpError, AcpExited, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, ModelUsage, RuntimeAgent } from "../local-cli/runtime.js";
+import { acpPrompt, AcpError, AcpExited, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
+import { UserFacingError } from "../local-cli/errors.js";
+import { probe, runCli } from "../local-cli/process.js";
+import type { ModelUsage } from "../local-cli/runtime.js";
 import { modelUsage } from "../local-cli/usage.js";
-import { defineToolExtension } from "../tool-extension.js";
 import { GrokTurn } from "./events.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "grok";
 const displayName = "Grok";
 const loginCommand = "grok login";
 const signedOut = `Grok is not signed in: run \`${loginCommand}\` on this machine, or set XAI_API_KEY`;
 const hasApiKey = (key: string | undefined) => Boolean(key?.trim());
-const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
-const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const tokens = z.number().finite().optional().catch(undefined);
 const promptSchema = z.object({
   stopReason: z.string(),
@@ -75,8 +70,6 @@ const processOptions = {
   args: ["--no-auto-update", "agent", "--no-leader", "--always-approve", "stdio"],
   env: { GROK_DISABLE_AUTOUPDATER: "1" },
 };
-type ExtensionConfig = { extensions?: Record<string, unknown> };
-
 // Grok advertises cached_token only for a usable `grok login`; it omits it when the saved
 // login is missing or expired and cannot refresh. Like the CLI, a usable login wins over
 // XAI_API_KEY: the key route fails at prompt time when both exist.
@@ -101,41 +94,20 @@ async function authenticate(acp: ReturnType<typeof startAcp>, initialized: unkno
 }
 
 export function createGrokExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string" ? findBinary(id, path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: id,
     description: "Run an agent on the Grok CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.grok.path must point to an executable file"] };
-    },
     async status() {
       let binaryPath: string | undefined;
       let version: string | undefined;
       let signedIn: boolean | undefined;
       await probe(3800, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return;
         binaryPath = binary.path;
         const options = { signal, env: processOptions.env };
@@ -162,52 +134,30 @@ export function createGrokExtension() {
     },
     async listModels() {
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "mage-grok-models-"));
-        try {
-          signal.throwIfAborted();
-          const acp = startAcp(binary, { ...processOptions, cwd });
-          signal.addEventListener("abort", acp.terminate, { once: true });
-          try {
-            const models = initializeSchema.safeParse(await acp.initialize()).data?._meta.modelState.availableModels;
-            return models ? [
-              { id: "default", label: "CLI default" },
-              ...models.map(({ modelId, name }) => ({ id: modelId, label: name })),
-            ] : [];
-          } finally {
-            await acp.close();
-            signal.removeEventListener("abort", acp.terminate);
-          }
-        } finally {
-          await rm(cwd, { recursive: true, force: true });
-        }
+        return withAcpProbe(binary, { id, ...processOptions }, signal, async (acp) => {
+          const models = initializeSchema.safeParse(await acp.initialize()).data?._meta.modelState.availableModels;
+          return models ? [
+            { id: "default", label: "CLI default" },
+            ...models.map(({ modelId, name }) => ({ id: modelId, label: name })),
+          ] : [];
+        });
       }).catch(() => undefined) ?? [];
     },
     async run(params) {
       const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.grok.path ${redact(configured, params.env)}` : "extensions.grok.path";
-        throw new UserFacingError(`Grok is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
-      let input = params.message;
-      if (attachments.length) input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      if (params.nudge) input += `\n\n${params.nudge}`;
+      const input = formatTurnInput(params, attachments);
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
       const cwd = params.workspaceDir;
       const turn = new GrokTurn(params);
-      turn.history({ type: "user", text: params.message, attachments: params.attachments });
-      turn.history({ type: "system_prompt", text });
-      if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      recordTurnStart(params, { text, renderedContext });
       const env: NodeJS.ProcessEnv = { ...params.env, ...processOptions.env };
       const apiKey = Object.hasOwn(env, "XAI_API_KEY") ? env.XAI_API_KEY : (binary.env ?? process.env).XAI_API_KEY;
       const acp = startAcp(binary, {
@@ -225,15 +175,7 @@ export function createGrokExtension() {
       let diagnostics: Awaited<ReturnType<typeof acp.close>>;
       let failure: { error: unknown } | undefined;
       let promptSessionId: string | undefined;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const stop = () => {
-        if (!promptSessionId) {
-          acp.terminate();
-          return;
-        }
-        acp.notify("session/cancel", { sessionId: promptSessionId });
-        cancelDeadline = setTimeout(acp.terminate, 3000);
-      };
+      const stop = () => acp.cancel(promptSessionId);
       abortSignal.addEventListener("abort", stop, { once: true });
       if (abortSignal.aborted) stop();
       try {
@@ -289,7 +231,6 @@ export function createGrokExtension() {
         failure = { error };
       } finally {
         abortSignal.removeEventListener("abort", stop);
-        clearTimeout(cancelDeadline);
         diagnostics = await acp.close();
         if (abortSignal.aborted) stopReason ??= "cancelled";
         if (promptSessionId && (abortSignal.aborted || stopReason === "cancelled" || failure)) {
@@ -305,7 +246,7 @@ export function createGrokExtension() {
         if (error instanceof AcpError && error.code === -32000 && (openingSession || /authentication required/i.test(error.message))) {
           throw new UserFacingError(signedOut);
         }
-        const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
+        const stderr = stderrTail(diagnostics.stderr);
         if (error instanceof AcpError && (authFailureData.safeParse(error.data).success
           || credentialsExpired.test(error.message) || credentialsExpired.test(stderr))) {
           throw new UserFacingError(signedOut);
@@ -313,18 +254,12 @@ export function createGrokExtension() {
         const message = error instanceof AcpExited ? undefined : error instanceof AcpError ? acpCause(error)
           : error instanceof Error ? error.message : String(error);
         const generic = error instanceof AcpError && message === error.message && /^internal error$/i.test(message);
-        const details = (generic ? stderr : message) || message || stderr || diagnostics.errorCode
-          || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
+        const details = (generic ? stderr : message) || message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`Grok failed: ${redactDiagnostic(details, mcp?.token, params.env)}`);
       }
       return turn.reply();
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createGrokExtension();

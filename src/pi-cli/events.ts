@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { HistoryEvent, ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { UntimedHistoryEvent } from "../local-cli/turn.js";
 
 const content = z.object({
   type: z.string(),
@@ -45,7 +46,6 @@ const output = z.discriminatedUnion("type", [
   z.object({ type: z.literal("agent_settled") }),
 ]);
 
-type WithoutTimestamp<Event> = Event extends HistoryEvent ? Omit<Event, "timestamp"> : never;
 
 export class PiTurn {
   failure?: { message?: string };
@@ -60,7 +60,7 @@ export class PiTurn {
     return this.partialText ?? this.lastText;
   }
 
-  private history(event: WithoutTimestamp<HistoryEvent>) {
+  private history(event: UntimedHistoryEvent) {
     this.params.onHistoryEvent({ ...event, timestamp: Date.now() });
   }
 

@@ -585,3 +585,31 @@ test.each(acpImageCases)("sends the ACP normal prompt with $name", async ({ capa
     prompt: [{ type: "text", text: "Say hello." }, ...expectedImages],
   });
 });
+
+test("Stop during a hung startup returns an aborted turn and kills the CLI", async () => {
+  await fakeAgy(`
+    if (method === "initialize") { fs.writeFileSync("hung.pid", String(process.pid)); return; }
+  `);
+  const { runtime, params } = await setup();
+  const abort = new AbortController();
+  const run = runtime.run({ ...params, abortSignal: abort.signal });
+  const pid = await vi.waitFor(async () => {
+    const value = Number(await readFile(join(dir, "hung.pid"), "utf8"));
+    expect(value).toBeGreaterThan(0);
+    return value;
+  }, { timeout: 4000 });
+  abort.abort();
+  expect(await run).toEqual({ text: "", aborted: true });
+  expect(() => process.kill(pid, 0)).toThrow();
+});
+
+test("returns no models when the CLI never answers the model probe", async () => {
+  const marker = join(dir, "probe-started");
+  await fakeAgy(`if (method === "initialize") { fs.writeFileSync(${JSON.stringify(marker)}, ""); return; }`);
+  const { runtime } = await setup();
+  const started = Date.now();
+  expect(await runtime.listModels()).toEqual([]);
+  // The probe has a 5 s deadline; an earlier answer means it did not wait for the CLI.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(4500);
+  expect(await readFile(marker, "utf8")).toBe("");
+}, 15_000);

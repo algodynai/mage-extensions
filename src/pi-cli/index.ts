@@ -4,61 +4,43 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
-import { defineToolExtension } from "../tool-extension.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent, RuntimeModel, RuntimeSteerImage } from "../local-cli/runtime.js";
+import type { RuntimeModel, RuntimeSteerImage } from "../local-cli/runtime.js";
 import { PiTurn } from "./events.js";
 import { PiRpcTurn } from "./rpc.js";
+import { formatTurnInput, recordTurnStart, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "pi-cli";
 const displayName = "Pi CLI";
 const loginCommand = "pi auth login <provider>";
 const signedOut = /no api key found|\/login|invalid (api key|bearer)|authentication_error|oauth.*(expired|revoked)/i;
-const configSchema = z.object({ path: z.string().optional() });
 const sessionSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const probeTimeout = 5000;
 const newSessionWarning = /Warning: No project session found with id '[^'\r\n]*'; creating a new session with that id\./g;
-type ExtensionConfig = { extensions?: Record<string, unknown> };
 
 export function createPiCliExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
   const activeTurns = new WeakMap<object, PiRpcTurn>();
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return local === undefined ? global : local;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string"
-    ? findBinary("pi", path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: "pi",
     description: "Run an agent on the Pi CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+    // An agent path wins even when it is blank; the global config is read either way.
+    readPath: (local, readGlobal) => {
+      const global = readGlobal();
+      return local === undefined ? global : local;
+    },
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
     async steer(handle, message, images?: RuntimeSteerImage[]) {
       return activeTurns.get(handle as object)?.steer(message, images) ?? "rejected";
     },
     resolveDisplayModel: (agent) => agent.model,
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.pi-cli.path must point to an executable file"] };
-    },
     async status() {
-      const binary = await resolveBinary(readPath());
+      const binary = await cli.findCli();
       if (!binary) return { installed: false, loginCommand };
       const result = await runCli(binary, ["--version"], { signal: AbortSignal.timeout(probeTimeout) });
       const version = result.stdout.trim();
@@ -68,7 +50,7 @@ export function createPiCliExtension() {
       return { installed: true, loginCommand };
     },
     async listModels() {
-      const binary = await resolveBinary(readPath());
+      const binary = await cli.findCli();
       if (!binary) return [];
       const models: RuntimeModel[] = [];
       let sawHeader = false;
@@ -87,34 +69,16 @@ export function createPiCliExtension() {
       return result.code === 0 && !result.aborted && !result.errorCode ? models : [];
     },
     async run(params) {
-      if (params.abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (params.abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.pi-cli.path ${redact(configured, params.env)}`
-          : "extensions.pi-cli.path";
-        throw new UserFacingError(`Pi CLI is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const savedSession = sessionSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const sessionId = savedSession?.id ?? randomUUID();
       const { text, renderedContext } = await params.host.systemPrompt();
       const attachments = params.attachments?.length
         ? await params.host.normalizeAttachments(params.attachments)
         : [];
-      let input = params.message;
-      if (attachments.length) {
-        input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      }
-      if (params.nudge) input += `\n\n${params.nudge}`;
-      params.onHistoryEvent({ type: "user", text: params.message, attachments: params.attachments, timestamp: Date.now() });
-      params.onHistoryEvent({ type: "system_prompt", text, timestamp: Date.now() });
-      if (renderedContext !== undefined) {
-        params.onHistoryEvent({
-          type: "system_context", context: params.context, rendered: renderedContext, timestamp: Date.now(),
-        });
-      }
+      const input = formatTurnInput(params, attachments);
+      recordTurnStart(params, { text, renderedContext });
       const args = ["--mode", "rpc", "--session-id", sessionId];
       const { provider, model } = params.model ?? params.agent.model;
       // The model picker saves this runtime's id as the provider and Pi's `<provider>/<model>` as the model.
@@ -162,7 +126,7 @@ export function createPiCliExtension() {
         const lines = stripVTControlCharacters(stderr).replace(newSessionWarning, "").split(/\r?\n/)
           .map((line) => line.trim()).filter(Boolean);
         const detail = diagnostic || lines.slice(-5).join("\n")
-          || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
+          || exitReason({ code, errorCode });
         throw new UserFacingError(`Pi CLI failed: ${redact(detail, params.env)}`);
       }
       if (savedSession && result.stderr.includes(`No project session found with id '${sessionId}';`)) {
@@ -170,12 +134,7 @@ export function createPiCliExtension() {
       }
       return { text: turn.text };
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createPiCliExtension();

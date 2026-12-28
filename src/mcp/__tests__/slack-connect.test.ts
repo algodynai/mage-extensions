@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { credentials } from "./credentials.js";
 
+// The account lookup calls the MCP server over the network, with a deadline as long as the test timeout.
+vi.mock("../account.js", () => ({ resolveAccountLabel: vi.fn().mockResolvedValue(undefined) }));
+
 const dirs: string[] = [];
 afterEach(async () => {
   vi.doUnmock("@modelcontextprotocol/sdk/client/auth.js");

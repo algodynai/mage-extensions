@@ -2,27 +2,23 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent, RuntimeSteerImage } from "../local-cli/runtime.js";
-import { defineToolExtension } from "../tool-extension.js";
-import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { UserFacingError } from "../local-cli/errors.js";
+import { probe, runCli } from "../local-cli/process.js";
+import type { RuntimeSteerImage } from "../local-cli/runtime.js";
+import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, listSessionModels, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "opencode";
 const displayName = "OpenCode";
 const loginCommand = "opencode auth login";
-const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
-const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
 const initializeSchema = acpImageCapabilitiesSchema.extend({
   _meta: z.object({ steering: z.object({ supported: z.boolean().optional() }).optional() }).optional(),
 });
 const steerResultSchema = z.object({ outcome: z.literal("injected") });
-type ExtensionConfig = { extensions?: Record<string, unknown> };
-
 async function waitToResume(signal: AbortSignal) {
   signal.throwIfAborted();
   await new Promise<void>((resolve) => {
@@ -38,27 +34,13 @@ async function waitToResume(signal: AbortSignal) {
 }
 
 export function createOpenCodeExtension() {
-  let host: { getConfig(): ExtensionConfig } | undefined;
   const activeTurns = new WeakMap<object, { client: ReturnType<typeof startAcp>; sessionId: string; image: boolean }>();
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string" ? findBinary(id, path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: id,
     description: "Run an agent on the OpenCode CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
     async steer(handle, message, images?: RuntimeSteerImage[]) {
       const active = activeTurns.get(handle as object);
@@ -74,17 +56,10 @@ export function createOpenCodeExtension() {
       }
     },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.opencode.path must point to an executable file"] };
-    },
     async status() {
       let binaryPath: string | undefined;
       const version = await probe(4000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return undefined;
         binaryPath = binary.path;
         const result = await runCli(binary, ["--version"], { signal });
@@ -96,54 +71,24 @@ export function createOpenCodeExtension() {
     },
     async listModels() {
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "mage-opencode-models-"));
-        try {
-          signal.throwIfAborted();
-          const acp = startAcp(binary, { cwd, args: ["acp"] });
-          signal.addEventListener("abort", acp.terminate, { once: true });
-          try {
-            await acp.initialize();
-            const response = await acp.request("session/new", { cwd, mcpServers: [] });
-            const { sessionId } = newSessionSchema.parse(response);
-            await acp.request("session/delete", { sessionId }).catch(() => undefined);
-            return [
-              { id: "default", label: "CLI default" },
-              ...choices(response, "model").map(({ value, name }) => ({ id: value, label: name })),
-            ];
-          } finally {
-            await acp.close();
-            signal.removeEventListener("abort", acp.terminate);
-          }
-        } finally {
-          await rm(cwd, { recursive: true, force: true });
-        }
+        return withAcpProbe(binary, { id, args: ["acp"] }, signal,
+          (client, cwd) => listSessionModels(client, cwd, "session/delete"));
       }).catch(() => undefined) ?? [];
     },
     async run(params) {
       const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.opencode.path ${redact(configured, params.env)}` : "extensions.opencode.path";
-        throw new UserFacingError(`OpenCode is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
-      let input = params.message;
-      if (attachments.length) input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      if (params.nudge) input += `\n\n${params.nudge}`;
+      const input = formatTurnInput(params, attachments);
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
       const turn = new AcpTurn(params, (name) => !name.startsWith("mage_"));
-      turn.history({ type: "user", text: params.message, attachments: params.attachments });
-      turn.history({ type: "system_prompt", text });
-      if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      recordTurnStart(params, { text, renderedContext });
       const cwd = params.workspaceDir;
       const temporaryDir = await mkdtemp(join(tmpdir(), "mage-opencode-"));
       const handle = {};
@@ -152,16 +97,7 @@ export function createOpenCodeExtension() {
       let failure: { error: unknown } | undefined;
       let promptSessionId: string | undefined;
       let stopReason: string | undefined;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const stop = () => {
-        if (!acp) return;
-        if (!promptSessionId) {
-          acp.terminate();
-          return;
-        }
-        acp.notify("session/cancel", { sessionId: promptSessionId });
-        cancelDeadline = setTimeout(acp.terminate, 3000);
-      };
+      const stop = () => acp?.cancel(promptSessionId);
       const model = params.model?.model ?? params.agent.model?.model ?? "default";
       let modelUsed = model;
       try {
@@ -255,7 +191,6 @@ export function createOpenCodeExtension() {
       } finally {
         activeTurns.delete(handle);
         abortSignal.removeEventListener("abort", stop);
-        clearTimeout(cancelDeadline);
         try {
           diagnostics = await acp?.close();
         } finally {
@@ -273,19 +208,13 @@ export function createOpenCodeExtension() {
           throw new UserFacingError(`OpenCode needs a sign-in for this model: run \`${loginCommand}\`, or pick a free model`);
         }
         const message = error instanceof AcpExited ? undefined : error instanceof Error ? error.message : String(error);
-        const stderr = diagnostics?.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
-        const detail = message || stderr || diagnostics?.errorCode
-          || (diagnostics?.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
+        const stderr = stderrTail(diagnostics?.stderr ?? "");
+        const detail = message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`OpenCode failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
       return turn.reply();
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createOpenCodeExtension();

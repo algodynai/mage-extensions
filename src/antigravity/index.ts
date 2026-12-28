@@ -2,24 +2,20 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
-import { acpPrompt, AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpPrompt, AcpError, AcpExited, choices, configOption, listSessionModels, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
-import { configuredBinary, findBinary } from "../local-cli/binary.js";
-import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli } from "../local-cli/process.js";
-import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
-import { defineToolExtension } from "../tool-extension.js";
+import { UserFacingError } from "../local-cli/errors.js";
+import { probe, runCli } from "../local-cli/process.js";
 import { parseUsage } from "./usage.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
+import { defineCliRuntime, type CliRuntime } from "../local-cli/runtime-extension.js";
 
 const id = "antigravity";
 const displayName = "Antigravity";
 const loginCommand = "agy acp --login";
 const acpArgs = ["acp", "--disable-telemetry"];
-const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
-const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
-type ExtensionConfig = { extensions?: Record<string, unknown> };
 /** The first `agy` that understands `-p /usage`; older ones would send it to the model as a prompt. */
 const minUsageVersion = [1, 1, 11];
 const usageArgs = ["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"];
@@ -37,39 +33,18 @@ const atLeast = (version: string, minimum: number[]) => {
 export function createAntigravityExtension(options: { usageDeadlineMs?: number } = {}) {
   const usageDeadlineMs = options.usageDeadlineMs ?? 95_000;
   const versionCache = new Map<string, boolean>();
-  let host: { getConfig(): ExtensionConfig } | undefined;
-  const readPath = (agent?: RuntimeAgent) => {
-    const local = (agent?.extensions?.[id] as { path?: unknown } | undefined)?.path;
-    if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
-    const global = (host?.getConfig().extensions?.[id] as { path?: unknown } | undefined)?.path;
-    return typeof global === "string" && !global.trim() ? undefined : global;
-  };
-  const resolveBinary = (path: unknown) => path === undefined || typeof path === "string" ? findBinary("agy", path) : undefined;
-  const extension = defineToolExtension({
+  return defineCliRuntime({
     id,
     displayName,
+    command: "agy",
     description: "Run an agent on the Antigravity CLI installed on this device",
-    configSchema,
-    requiredSecrets: [],
-    createTools: () => [],
-  });
-  const runtime = {
-    id,
-    displayName,
-    singleUserOnly: true,
+  }, (cli) => ({
     capabilities: { queueWhileStreaming: false, interrupt: false, toolEvents: true, fullHistory: true },
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
-    validateAgentConfig(agent) {
-      const path = readPath(agent);
-      if (path === undefined || (typeof path === "string" && configuredBinary(path))) {
-        return { valid: true, errors: [] };
-      }
-      return { valid: false, errors: ["extensions.antigravity.path must point to an executable file"] };
-    },
     async status() {
       let binaryPath: string | undefined;
       const version = await probe(4000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return undefined;
         binaryPath = binary.path;
         const result = await runCli(binary, ["--version"], { signal });
@@ -81,7 +56,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
     },
     async quota(signal?: AbortSignal) {
       try {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal?.aborted) return undefined;
         const { mtimeMs, size } = await stat(binary.path);
         const cacheKey = `${binary.path}:${mtimeMs}:${size}`;
@@ -117,55 +92,25 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
     },
     async listModels() {
       return await probe(5000, async (signal) => {
-        const binary = await resolveBinary(readPath());
+        const binary = await cli.findCli();
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "mage-antigravity-models-"));
-        try {
-          signal.throwIfAborted();
-          const client = startAcp(binary, { cwd, args: acpArgs });
-          signal.addEventListener("abort", client.terminate, { once: true });
-          try {
-            await client.initialize();
-            const response = await client.request("session/new", { cwd, mcpServers: [] });
-            const { sessionId } = newSessionSchema.parse(response);
-            await client.request("session/close", { sessionId }).catch(() => undefined);
-            return [
-              { id: "default", label: "CLI default" },
-              ...choices(response, "model").map(({ value, name }) => ({ id: value, label: name })),
-            ];
-          } finally {
-            await client.close();
-            signal.removeEventListener("abort", client.terminate);
-          }
-        } finally {
-          await rm(cwd, { recursive: true, force: true });
-        }
+        return withAcpProbe(binary, { id, args: acpArgs }, signal,
+          (client, cwd) => listSessionModels(client, cwd, "session/close"));
       }).catch(() => undefined) ?? [];
     },
     async run(params) {
       const { abortSignal } = params;
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      const configured = readPath(params.agent);
-      const binary = await resolveBinary(configured);
-      if (abortSignal.aborted) return { text: "", aborted: true };
-      if (!binary) {
-        const lookedIn = configured === undefined ? "PATH | login-shell PATH"
-          : typeof configured === "string" ? `extensions.antigravity.path ${redact(configured, params.env)}` : "extensions.antigravity.path";
-        throw new UserFacingError(`Antigravity is not installed (looked in: ${lookedIn})`);
-      }
+      const binary = await cli.requireBinary(params);
+      if (!binary) return { text: "", aborted: true };
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
-      let input = params.message;
-      if (attachments.length) input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      if (params.nudge) input += `\n\n${params.nudge}`;
+      const input = formatTurnInput(params, attachments);
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
       // The gateway's MCP bridge emits the Mage tool activity and views.
       const turn = new AcpTurn(params, (name) => !name.startsWith("mcp_mage_"));
-      turn.history({ type: "user", text: params.message, attachments: params.attachments });
-      turn.history({ type: "system_prompt", text });
-      if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      recordTurnStart(params, { text, renderedContext });
       if (abortSignal.aborted) return { text: "", aborted: true };
       const cwd = params.workspaceDir;
       const client = startAcp(binary, {
@@ -178,15 +123,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
           ? respondToPermission(displayName, data, mcp?.token, params.env) : undefined,
       });
       let promptSessionId: string | undefined;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const stop = () => {
-        if (!promptSessionId) {
-          client.terminate();
-          return;
-        }
-        client.notify("session/cancel", { sessionId: promptSessionId });
-        cancelDeadline = setTimeout(client.terminate, 3000);
-      };
+      const stop = () => client.cancel(promptSessionId);
       abortSignal.addEventListener("abort", stop, { once: true });
       let stopReason: string | undefined;
       let modelUsed = "default";
@@ -250,7 +187,6 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         failure = { error };
       } finally {
         abortSignal.removeEventListener("abort", stop);
-        clearTimeout(cancelDeadline);
         diagnostics = await client.close();
       }
       const aborted = abortSignal.aborted || stopReason === "cancelled";
@@ -264,19 +200,13 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
           throw new UserFacingError(`Antigravity is not signed in: run \`${loginCommand}\` on this machine, or set GEMINI_API_KEY`);
         }
         const message = error instanceof AcpExited ? undefined : error instanceof Error ? error.message : String(error);
-        const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
-        const detail = message || stderr || diagnostics.errorCode
-          || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
+        const stderr = stderrTail(diagnostics.stderr);
+        const detail = message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`Antigravity failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
       return reply;
     },
-  } satisfies AgentRuntime;
-  return {
-    ...extension,
-    async start(ctx: { getConfig(): ExtensionConfig }) { host = ctx; },
-    getRuntimes: () => [runtime],
-  };
+  } satisfies CliRuntime));
 }
 
 export default createAntigravityExtension();

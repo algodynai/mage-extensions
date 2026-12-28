@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { z } from "zod";
 
 export type McpServerConfig =
@@ -144,11 +143,4 @@ export function parseMcpConfig(
   }
 
   return { servers, errors };
-}
-
-export function loadMcpConfigFile(
-  configPath: string,
-  env: Record<string, string>
-): LoadedMcpConfig {
-  return parseMcpConfig(fs.readFileSync(configPath, "utf8"), env);
 }

@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import { redact } from "./errors.js";
 import { runCli, type CliBinary, type CliInput } from "./process.js";
@@ -50,6 +53,7 @@ export function startAcp(binary: CliBinary, options: {
   let stdin: CliInput | undefined;
   let nextId = 0;
   let exited = false;
+  let cancelDeadline: NodeJS.Timeout | undefined;
   const send = (packet: object) => stdin?.write(JSON.stringify({ jsonrpc: "2.0", ...packet }));
   const closed = runCli(binary, options.args ?? [], {
     cwd: options.cwd,
@@ -106,9 +110,18 @@ export function startAcp(binary: CliBinary, options: {
   return {
     request,
     terminate,
-    notify: (method: string, params: object) => send({ method, params }),
     initialize: () => request("initialize", { protocolVersion: 1, clientCapabilities: {} }),
+    /** Stops the turn: cancels a running prompt and kills the process if it lingers, else kills it now. */
+    cancel(promptSessionId?: string) {
+      if (!promptSessionId) {
+        terminate();
+        return;
+      }
+      send({ method: "session/cancel", params: { sessionId: promptSessionId } });
+      cancelDeadline = setTimeout(terminate, 3000);
+    },
     async close() {
+      clearTimeout(cancelDeadline);
       stdin?.end();
       const timeout = setTimeout(terminate, 2000);
       try {
@@ -118,6 +131,45 @@ export function startAcp(binary: CliBinary, options: {
       }
     },
   };
+}
+
+/** Runs `use` against a short-lived ACP process in its own temporary folder. */
+export async function withAcpProbe<T>(
+  binary: CliBinary,
+  { id, ...options }: { id: string; args: string[]; env?: NodeJS.ProcessEnv },
+  signal: AbortSignal,
+  use: (client: ReturnType<typeof startAcp>, cwd: string) => Promise<T>,
+) {
+  const cwd = await mkdtemp(join(tmpdir(), `mage-${id}-models-`));
+  try {
+    signal.throwIfAborted();
+    const client = startAcp(binary, { ...options, cwd });
+    signal.addEventListener("abort", client.terminate, { once: true });
+    try {
+      return await use(client, cwd);
+    } finally {
+      await client.close();
+      signal.removeEventListener("abort", client.terminate);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+export const newSessionSchema = z.object({ sessionId: z.string().min(1) });
+
+/** Reads the model options of a new session, then discards that session with `discardMethod`. */
+export async function listSessionModels(
+  client: ReturnType<typeof startAcp>, cwd: string, discardMethod: "session/close" | "session/delete",
+) {
+  await client.initialize();
+  const response = await client.request("session/new", { cwd, mcpServers: [] });
+  const { sessionId } = newSessionSchema.parse(response);
+  await client.request(discardMethod, { sessionId }).catch(() => undefined);
+  return [
+    { id: "default", label: "CLI default" },
+    ...choices(response, "model").map(({ value, name }) => ({ id: value, label: name })),
+  ];
 }
 
 const choiceSchema = z.object({ value: z.string(), name: z.string() });
@@ -149,20 +201,4 @@ export function respondToPermission(displayName: string, params: unknown, token?
   const details = redactDiagnostic(`${title} (${option?.optionId ?? "cancelled"})`, token, env).replace(/\s+/g, " ");
   console.info(`${displayName} permission: ${details}`);
   return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
-}
-
-export async function probe<T>(milliseconds: number, run: (signal: AbortSignal) => Promise<T>) {
-  const controller = new AbortController();
-  let timeout: NodeJS.Timeout | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timeout = setTimeout(() => {
-      controller.abort();
-      resolve(undefined);
-    }, milliseconds);
-  });
-  try {
-    return await Promise.race([run(controller.signal), deadline]);
-  } finally {
-    clearTimeout(timeout);
-  }
 }
