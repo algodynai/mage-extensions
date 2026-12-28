@@ -718,9 +718,14 @@ test("Stop during a hung startup returns an aborted turn and kills the CLI", asy
 });
 
 test("returns no models when the CLI never answers the model probe", async () => {
-  await fakeGrok('if (method === "initialize") return;');
+  const marker = join(dir, "probe-started");
+  await fakeGrok(`if (method === "initialize") { fs.writeFileSync(${JSON.stringify(marker)}, ""); return; }`);
   const { runtime } = await setup();
+  const started = Date.now();
   expect(await runtime.listModels()).toEqual([]);
+  // The probe has a 5 s deadline; an earlier answer means it did not wait for the CLI.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(4500);
+  expect(await readFile(marker, "utf8")).toBe("");
 }, 15_000);
 
 test("looks up PATH when the configured path is blank", async () => {
