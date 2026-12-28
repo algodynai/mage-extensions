@@ -528,6 +528,13 @@ test.each(["error", "exit"])("rejects a text steer when Codex responds with %s",
   expect(request?.params.input).toEqual([{ type: "text", text: "Follow up" }]);
 });
 
+test("rejects a steer that Codex applies to a different turn", async () => {
+  const { runtime, params } = await setup({ steer: "other-turn" });
+  let delivery: Promise<string> | undefined;
+  await runtime.run({ ...params, onSessionHandle(handle) { delivery = runtime.steer(handle, "Follow up"); } });
+  expect(delivery && await delivery).toBe("rejected");
+});
+
 test.each([
   { name: "one image", red: true, blue: false },
   { name: "two images", red: true, blue: true },

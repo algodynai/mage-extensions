@@ -611,3 +611,15 @@ test.each([
     ...(data?.length ? { images: data.map((bytes) => ({ type: "image", mimeType: "image/png", data: bytes })) } : {}),
   });
 });
+
+test("rejects a blank agent path instead of falling back to the valid global path", async () => {
+  await fakePi('reply("Done.");');
+  const { runtime, params } = await setup();
+  params.agent.extensions = { "pi-cli": { path: "   " } };
+  expect(runtime.validateAgentConfig(params.agent)).toEqual({
+    valid: false, errors: ["extensions.pi-cli.path must point to an executable file"],
+  });
+  await expect(runtime.run(params)).rejects.toMatchObject({
+    message: "Pi CLI is not installed (looked in: extensions.pi-cli.path    )",
+  });
+});

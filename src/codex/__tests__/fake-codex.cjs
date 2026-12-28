@@ -121,6 +121,11 @@ lines.on("line", (line) => {
         notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "completed" } });
         break;
       }
+      if (scenario.steer === "other-turn") {
+        result(id, { turnId: "turn-other" });
+        notify("turn/completed", { threadId: "thread-fixture", turn: { id: "turn-fixture", status: "completed" } });
+        break;
+      }
       result(id, { turnId: "turn-fixture" });
       const item = { id: "user-fixture", type: "userMessage", content: request.params.input };
       const turn = { threadId: "thread-fixture", turnId: "turn-fixture" };
