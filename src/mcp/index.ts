@@ -1,15 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { parseEnv } from "node:util";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { McpClientManager, OAuthConnectionRequired, type McpServerError, type McpClientFactory, type McpToolDefinition } from "./client-manager.js";
+import { clientSecretOf, createConfigLock, dropSecretVar, isRecord, maskServerConfig, NO_ENV_HOOK, orphanedSecretVar, readEnvFile, readRawConfig, saveServerSecret, validateEditedHttpServer, writeRawConfig, type AgentEnvHost } from "./agent-config.js";
 import { classifyMcpError } from "./errors.js";
 import { logMcpUnavailable, sanitizeMessage, type McpLogPath } from "./logging.js";
-import { McpStaticOAuthClientSchema, parseMcpConfig, type LoadedMcpConfig, type McpServerConfig } from "./loader.js";
+import { parseMcpConfig, type LoadedMcpConfig, type McpServerConfig } from "./loader.js";
 import { adaptMcpTools, McpCallToolResultSchema, sanitizeSegment } from "./tool-adapter.js";
 import { withTimeout } from "./timeout.js";
 import { createIconResolver, dataIcon, inlineIcon, knownServer, normalizeServerIcon, siteLabel } from "./icon.js";
@@ -43,25 +43,12 @@ type RouteApp = {
   post(path: string, handler: RouteHandler): unknown;
 };
 
-function readEnvFile(filePath: string): Record<string, string> {
-  if (!fs.existsSync(filePath)) return {};
-  return Object.fromEntries(
-    Object.entries(parseEnv(fs.readFileSync(filePath, "utf8"))).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string"
-    )
-  );
-}
-
 function processEnvRecord(): Record<string, string> {
   return Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => typeof entry[1] === "string"
     )
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function returnPath(value: unknown): string | undefined {
@@ -74,111 +61,6 @@ function returnPath(value: unknown): string | undefined {
 
 function resolveAgentDir(agent: AgentLike): string | undefined {
   return agent.workspaceDir || agent.workspace;
-}
-
-function readRawConfig(filePath: string): Record<string, unknown> {
-  if (!fs.existsSync(filePath)) return { mcpServers: {} };
-  const raw: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  if (!isRecord(raw) || !isRecord(raw.mcpServers)) throw new Error("Invalid mcp.json: mcpServers must be an object");
-  return raw;
-}
-
-function writeRawConfig(filePath: string, config: Record<string, unknown>): void {
-  const temporary = `${filePath}.${crypto.randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temporary, filePath);
-  } finally {
-    if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
-  }
-}
-
-const MASK = "••••••••";
-
-const EditableHttpServerSchema = z
-  .object({
-    url: z.string().url(),
-    headers: z.record(z.string()).optional(),
-    oauth: McpStaticOAuthClientSchema.strict().optional(),
-  })
-  .passthrough();
-
-function maskValues(values: unknown): unknown {
-  return isRecord(values) ? Object.fromEntries(Object.keys(values).map((key) => [key, MASK])) : values;
-}
-
-/** Copy of a raw server entry that is safe to show: header/env values and OAuth client secret are masked. */
-function maskServerConfig(server: Record<string, unknown>): Record<string, unknown> {
-  const masked: Record<string, unknown> = { ...server };
-  delete masked.serverIcon;
-  if ("headers" in masked) masked.headers = maskValues(masked.headers);
-  if ("env" in masked) masked.env = maskValues(masked.env);
-  if (isRecord(masked.oauth) && "clientSecret" in masked.oauth) masked.oauth = { ...masked.oauth, clientSecret: MASK };
-  return masked;
-}
-
-const SECRET_REF = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
-const OWN_SECRET_NAME = /^MCP_[A-Z0-9_]+_CLIENT_SECRET$/;
-const NO_ENV_HOOK = "This gateway cannot store the client secret yet. Update the gateway, or leave the secret empty.";
-
-function clientSecretOf(entry: unknown): string | undefined {
-  const secret = isRecord(entry) && isRecord(entry.oauth) ? entry.oauth.clientSecret : undefined;
-  return typeof secret === "string" && secret !== "" ? secret : undefined;
-}
-
-/** Name of the env var an entry's secret refers to (`${NAME}`), when it is a plain reference. */
-function secretRefOf(entry: unknown): string | undefined {
-  return SECRET_REF.exec(clientSecretOf(entry) ?? "")?.[1];
-}
-
-/** `MCP_<KEY>_CLIENT_SECRET`, with `_2`, `_3`... before the suffix while another entry already refers to the name. */
-function deriveSecretEnvName(server: string, servers: Record<string, unknown>): string {
-  const key = server.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "SERVER";
-  const taken = new Set(Object.entries(servers).filter(([name]) => name !== server).flatMap(([, entry]) => secretRefOf(entry) ?? []));
-  for (let n = 1; ; n++) {
-    const name = `MCP_${key}${n === 1 ? "" : `_${n}`}_CLIENT_SECRET`;
-    if (!taken.has(name)) return name;
-  }
-}
-
-/** The var of a removed or replaced secret, when it is ours (`MCP_..._CLIENT_SECRET`) and no remaining entry refers to it. */
-function orphanedSecretVar(removed: unknown, remaining: Record<string, unknown>): string | undefined {
-  const name = secretRefOf(removed);
-  if (!name || !OWN_SECRET_NAME.test(name)) return undefined;
-  return Object.values(remaining).some((entry) => secretRefOf(entry) === name) ? undefined : name;
-}
-
-function restoreMasked(submitted: unknown, original: unknown, label: string): unknown {
-  if (!isRecord(submitted)) return submitted;
-  const source = isRecord(original) ? original : {};
-  return Object.fromEntries(Object.entries(submitted).map(([key, value]) => {
-    if (value !== MASK) return [key, value];
-    if (typeof source[key] !== "string") throw new Error(`${label} "${key}" has no stored value to keep; enter a new value`);
-    return [key, source[key]];
-  }));
-}
-
-function validateEditedHttpServer(submitted: unknown, original: Record<string, unknown>): Record<string, unknown> {
-  if (!isRecord(submitted)) throw new Error("Server config must be a JSON object");
-  for (const field of ["command", "args", "env"]) {
-    if (field in submitted) throw new Error(`"${field}" is not allowed; only HTTP servers are editable`);
-  }
-  const next: Record<string, unknown> = { ...submitted };
-  delete next.serverIcon;
-  if (typeof original.serverIcon === "string") next.serverIcon = original.serverIcon;
-  if ("headers" in next) next.headers = restoreMasked(next.headers, original.headers, "Header");
-  if (isRecord(next.oauth) && next.oauth.clientSecret === MASK) {
-    const secret = isRecord(original.oauth) ? original.oauth.clientSecret : undefined;
-    if (typeof secret !== "string") throw new Error("oauth.clientSecret has no stored value to keep; enter a new value");
-    next.oauth = { ...next.oauth, clientSecret: secret };
-  }
-  const parsed = EditableHttpServerSchema.safeParse(next);
-  if (!parsed.success) throw new Error(parsed.error.issues.map((issue) => `${issue.path.join(".") || "config"}: ${issue.message}`).join("; "));
-  const url = new URL(parsed.data.url);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("url must be HTTP or HTTPS without embedded credentials");
-  if (original.mageManaged === true) next.mageManaged = true;
-  for (const field of ["displayName", "description"]) if (!(field in next) && typeof original[field] === "string") next[field] = original[field];
-  return next;
 }
 
 /** Persists the server-reported label once, for UI-added servers only. */
@@ -274,7 +156,7 @@ export interface CredentialConnectHost {
   requestLink(toolContext: unknown, target: { kind: "extension-oauth"; extensionId: string; targetId: string }): Promise<string | undefined>;
 }
 type AuditEntry = AuditActor & { action: string; agentId: string; targetType: string; targetId: string; scope: "team" | "personal"; changes: { field: string; secret: "set" | "removed" }[] };
-export type McpRuntime = { updateAgentEnv?(agentId: string, patch: { set?: Record<string, string>; remove?: string[] }): Promise<void>; audit?: { record(entry: AuditEntry): void }; credentialConnect?: CredentialConnectHost; credentials?: ScopedCredentials; getDataDir(): string; getConfig(): McpRuntimeConfig; getAgent(id: string): AgentLike | undefined };
+export type McpRuntime = AgentEnvHost & { audit?: { record(entry: AuditEntry): void }; credentialConnect?: CredentialConnectHost; credentials?: ScopedCredentials; getDataDir(): string; getConfig(): McpRuntimeConfig; getAgent(id: string): AgentLike | undefined };
 
 /**
  * OAuth providers behind a WAF (e.g. TradingView/CloudFront) reject localhost redirect URIs outright,
@@ -885,42 +767,36 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       const grant = scope.type === "personal" ? await oauth?.read(agentId, name, scope, { url }) : undefined;
       return !!grant && grant.state !== "needs_reconnect";
     }
-    // One config change per agent at a time: each reads mcp.json, awaits the env hook, then writes it back.
-    const configLocks = new Map<string, Promise<unknown>>();
-    async function withConfigLock<T>(agentId: string, run: () => Promise<T>): Promise<T> {
-      const previous = configLocks.get(agentId) ?? Promise.resolve();
-      const next = previous.catch(() => undefined).then(run);
-      configLocks.set(agentId, next);
-      try { return await next; }
-      finally { if (configLocks.get(agentId) === next) configLocks.delete(agentId); }
+    function serverRequest(c: RouteContext, permission?: "team" | "superadmin") {
+      const agentId = c.req.query("agent");
+      const name = c.req.query("server");
+      const config = agentId ? configForAgent(agentId) : undefined;
+      if (!agentId || !name || !config) return { error: { response: c.text("Unknown agent or server", 404) } };
+      const unauthenticated = authRequired(c);
+      if (unauthenticated) return { error: { response: unauthenticated } };
+      if (permission === "team" && !canConfigureTeam(c)) return { error: { response: c.text("Team configuration is unavailable", 403) } };
+      if (permission === "superadmin" && !isSuperadmin(c)) return { error: { response: c.text("Superadmin access required", 403) } };
+      return { agentId, name, config };
     }
-    /** Writes the secret to the agent `.env` first, then runs the mcp.json write; a failed write puts the `.env` back. */
-    async function writeSecretThenConfig(agentId: string, agentDir: string, envName: string, value: string, writeConfig: () => void): Promise<void> {
-      const updateEnv = runtime?.updateAgentEnv;
-      if (!updateEnv) throw new Error(NO_ENV_HOOK);
-      const previous = readEnvFile(path.join(agentDir, ".env"))[envName];
-      await updateEnv.call(runtime, agentId, { set: { [envName]: value } });
-      try { writeConfig(); }
-      catch (error) {
-        try { await updateEnv.call(runtime, agentId, previous === undefined ? { remove: [envName] } : { set: { [envName]: previous } }); }
-        catch { console.warn(`[mcp] Failed to restore ${envName} in the agent .env`); }
-        throw error;
-      }
+    function httpUrl(c: RouteContext, value: string) {
+      let url: URL;
+      try { url = new URL(value); }
+      catch { return { error: { response: c.text("Invalid MCP server URL", 400) } }; }
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return { error: { response: c.text("MCP server URL must be HTTP or HTTPS without embedded credentials", 400) } };
+      return { url };
     }
-    /** A leftover unreferenced var is harmless, so a failed removal is only logged. */
-    async function dropSecretVar(agentId: string, envName: string): Promise<void> {
-      try { await runtime?.updateAgentEnv?.(agentId, { remove: [envName] }); }
-      catch { console.warn(`[mcp] Failed to remove ${envName} from the agent .env`); }
+    async function jsonBody(c: RouteContext) {
+      try { return { input: await c.req.json?.() }; }
+      catch { return { error: { response: c.text("Invalid JSON body", 400) } }; }
     }
+    const withConfigLock = createConfigLock();
     app.get("/mcp/servers/personal-status", async (c) => {
       const agentId = c.req.query("agent");
       if (!agentId || !configForAgent(agentId)) return c.text("Unknown agent", 404);
       const unauthenticated = authRequired(c);
       if (unauthenticated) return unauthenticated;
-      let url: URL;
-      try { url = new URL(c.req.query("url") ?? ""); }
-      catch { return c.text("Invalid MCP server URL", 400); }
-      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return c.text("MCP server URL must be HTTP or HTTPS without embedded credentials", 400);
+      const { url, error: urlError } = httpUrl(c, c.req.query("url") ?? "");
+      if (urlError) return urlError.response;
       const id = userId(c);
       return c.json({ connected: id ? await hasUsablePersonalGrant(agentId, siteLabel(url.hostname), { type: "personal", userId: id }, url.toString()) : false });
     });
@@ -942,14 +818,11 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       const unauthenticated = authRequired(c);
       if (unauthenticated) return unauthenticated;
       if (!canConfigureTeam(c)) return c.text("Team configuration is unavailable", 403);
-      let input: unknown;
-      try { input = await c.req.json?.(); }
-      catch { return c.text("Invalid JSON body", 400); }
+      const { input, error: bodyError } = await jsonBody(c);
+      if (bodyError) return bodyError.response;
       if (!isRecord(input) || typeof input.url !== "string" || (input.credentialScope !== "personal" && input.credentialScope !== "team")) return c.text("URL and credentialScope are required", 400);
-      let url: URL;
-      try { url = new URL(input.url); }
-      catch { return c.text("Invalid MCP server URL", 400); }
-      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return c.text("MCP server URL must be HTTP or HTTPS without embedded credentials", 400);
+      const { url, error: urlError } = httpUrl(c, input.url);
+      if (urlError) return urlError.response;
       const existing = readRawConfig(config.path).mcpServers;
       if (isRecord(existing) && Object.values(existing).some((entry) => isRecord(entry) && typeof entry.url === "string" && sameServerUrl(entry.url, url))) return c.text("This MCP server has already been added.", 409);
       const catalog = catalogServers();
@@ -996,12 +869,11 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
             const servers = root.mcpServers as Record<string, unknown>;
             if (Object.hasOwn(servers, name) || Object.hasOwn(catalogServers(), name) || Object.values(servers).some((entry) => isRecord(entry) && typeof entry.url === "string" && sameServerUrl(entry.url, url))) throw new Error("This MCP server has already been added.");
             const entry: Record<string, unknown> = { url: server.url, mageManaged: true, oauth: { clientId: chosen.clientId } };
-            const write = () => { servers[name] = entry; writeRawConfig(config.path, root); };
-            if (chosen.clientSecret) {
-              const envName = deriveSecretEnvName(name, servers);
-              (entry.oauth as Record<string, unknown>).clientSecret = `\${${envName}}`;
-              await writeSecretThenConfig(agentId, agentDir, envName, chosen.clientSecret, write);
-            } else write();
+            if (chosen.clientSecret) await saveServerSecret(runtime, agentId, agentDir, config.path, root, name, entry, chosen.clientSecret);
+            else {
+              servers[name] = entry;
+              writeRawConfig(config.path, root);
+            }
             await resetManagers(agentId);
             audit({ ...who, action: "mcp.server.add", agentId, targetType: "mcp", targetId: name, scope: scope.type, changes: [{ field: "mcpServers", secret: "set" }, ...(chosen.clientSecret ? [{ field: "oauth.clientSecret", secret: "set" as const }] : [])] });
           });
@@ -1040,15 +912,12 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
     app.post("/mcp/catalog", async (c) => {
       const denied = catalogDenied(c);
       if (denied) return denied;
-      let input: unknown;
-      try { input = await c.req.json?.(); }
-      catch { return c.text("Invalid JSON body", 400); }
+      const { input, error: bodyError } = await jsonBody(c);
+      if (bodyError) return bodyError.response;
       if (!isRecord(input) || typeof input.url !== "string") return c.text("URL is required", 400);
       for (const field of ["command", "args", "env"]) if (field in input) return c.text(`"${field}" is not allowed; only HTTP servers can be shared`, 400);
-      let url: URL;
-      try { url = new URL(input.url); }
-      catch { return c.text("Invalid MCP server URL", 400); }
-      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return c.text("MCP server URL must be HTTP or HTTPS without embedded credentials", 400);
+      const { url, error: urlError } = httpUrl(c, input.url);
+      if (urlError) return urlError.response;
       try {
         const root = readRawConfig(catalogPath());
         const servers = root.mcpServers as Record<string, unknown>;
@@ -1108,9 +977,8 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       const denied = catalogDenied(c);
       if (denied) return denied;
       const name = c.req.query("server");
-      let input: unknown;
-      try { input = await c.req.json?.(); }
-      catch { return c.text("Invalid JSON body", 400); }
+      const { input, error: bodyError } = await jsonBody(c);
+      if (bodyError) return bodyError.response;
       if (!name || !isRecord(input)) return c.text("Server and label are required", 400);
       try {
         const root = readRawConfig(catalogPath());
@@ -1151,16 +1019,10 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       }
     });
     app.post("/mcp/servers/shared", async (c) => {
-      const agentId = c.req.query("agent");
-      const name = c.req.query("server");
-      const config = agentId ? configForAgent(agentId) : undefined;
-      if (!agentId || !name || !config) return c.text("Unknown agent or server", 404);
-      const unauthenticated = authRequired(c);
-      if (unauthenticated) return unauthenticated;
-      if (!canConfigureTeam(c)) return c.text("Team configuration is unavailable", 403);
-      let input: unknown;
-      try { input = await c.req.json?.(); }
-      catch { return c.text("Invalid JSON body", 400); }
+      const { agentId, name, config, error } = serverRequest(c, "team");
+      if (error) return error.response;
+      const { input, error: bodyError } = await jsonBody(c);
+      if (bodyError) return bodyError.response;
       if (!isRecord(input) || typeof input.enabled !== "boolean") return c.text("enabled is required", 400);
       try {
         const merged = mergedForAgent(config.agent, runtime!.getConfig());
@@ -1209,16 +1071,10 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       return c.json({ status, server: saved, ...(iconSaveError ? { error: iconSaveError } : {}) });
     });
     app.post("/mcp/servers/label", async (c) => {
-      const agentId = c.req.query("agent");
-      const name = c.req.query("server");
-      const config = agentId ? configForAgent(agentId) : undefined;
-      if (!agentId || !name || !config) return c.text("Unknown agent or server", 404);
-      const unauthenticated = authRequired(c);
-      if (unauthenticated) return unauthenticated;
-      if (!isSuperadmin(c)) return c.text("Superadmin access required", 403);
-      let input: unknown;
-      try { input = await c.req.json?.(); }
-      catch { return c.text("Invalid JSON body", 400); }
+      const { agentId, name, config, error } = serverRequest(c, "superadmin");
+      if (error) return error.response;
+      const { input, error: bodyError } = await jsonBody(c);
+      if (bodyError) return bodyError.response;
       if (!isRecord(input)) return c.text("displayName or description is required", 400);
       try {
         const missing = await withConfigLock(agentId, async () => {
@@ -1238,13 +1094,8 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       }
     });
     app.post("/mcp/servers/remove", async (c) => {
-      const agentId = c.req.query("agent");
-      const name = c.req.query("server");
-      const config = agentId ? configForAgent(agentId) : undefined;
-      if (!agentId || !name || !config) return c.text("Unknown agent or server", 404);
-      const unauthenticated = authRequired(c);
-      if (unauthenticated) return unauthenticated;
-      if (!canConfigureTeam(c)) return c.text("Team configuration is unavailable", 403);
+      const { agentId, name, config, error } = serverRequest(c, "team");
+      if (error) return error.response;
       try {
         return await withConfigLock(agentId, async () => {
         const root = readRawConfig(config.path);
@@ -1254,7 +1105,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
         delete servers[name];
         writeRawConfig(config.path, root);
         const orphan = orphanedSecretVar(removed, servers);
-        if (orphan) await dropSecretVar(agentId, orphan);
+        if (orphan) await dropSecretVar(runtime, agentId, orphan);
         await resetManagers(agentId);
         audit({ ...actor(c), action: "mcp.server.remove", agentId, targetType: "mcp", targetId: name, scope: "team", changes: [{ field: "mcpServers", secret: "removed" }] });
         return c.json({ ok: true });
@@ -1264,12 +1115,8 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       }
     });
     app.get("/mcp/servers/config", async (c) => {
-      const agentId = c.req.query("agent");
-      const name = c.req.query("server");
-      const config = agentId ? configForAgent(agentId) : undefined;
-      if (!agentId || !name || !config) return c.text("Unknown agent or server", 404);
-      const unauthenticated = authRequired(c);
-      if (unauthenticated) return unauthenticated;
+      const { name, config, error } = serverRequest(c);
+      if (error) return error.response;
       try {
         const rawServer = readRawConfig(config.path).mcpServers as Record<string, unknown>;
         const server = Object.hasOwn(rawServer, name) ? rawServer[name] : undefined;
@@ -1281,16 +1128,10 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       }
     });
     app.post("/mcp/servers/config", async (c) => {
-      const agentId = c.req.query("agent");
-      const name = c.req.query("server");
-      const config = agentId ? configForAgent(agentId) : undefined;
-      if (!agentId || !name || !config) return c.text("Unknown agent or server", 404);
-      const unauthenticated = authRequired(c);
-      if (unauthenticated) return unauthenticated;
-      if (!canConfigureTeam(c)) return c.text("Team configuration is unavailable", 403);
-      let input: unknown;
-      try { input = await c.req.json?.(); }
-      catch { return c.text("Invalid JSON body", 400); }
+      const { agentId, name, config, error } = serverRequest(c, "team");
+      if (error) return error.response;
+      const { input, error: bodyError } = await jsonBody(c);
+      if (bodyError) return bodyError.response;
       if (!isRecord(input) || !("config" in input)) return c.text("config is required", 400);
       try {
         return await withConfigLock(agentId, async () => {
@@ -1303,24 +1144,20 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
         // A kept secret is the stored value; any other string is a new secret and goes to the agent .env, never to mcp.json.
         const submitted = clientSecretOf(next);
         const stored = clientSecretOf(original);
-        let envSet: { name: string; value: string } | undefined;
         let secretChange: "set" | "removed" | undefined;
         if (submitted !== undefined && submitted !== stored) {
           if (!runtime?.updateAgentEnv) return c.text(NO_ENV_HOOK, 400);
           if (/[\r\n]/.test(submitted)) return c.text("Client secret must fit on one line", 400);
-          const current = secretRefOf(original);
-          const shared = Object.entries(servers).some(([key, entry]) => key !== name && secretRefOf(entry) === current);
-          const envName = current && OWN_SECRET_NAME.test(current) && !shared ? current : deriveSecretEnvName(name, servers);
-          next.oauth = { ...(next.oauth as Record<string, unknown>), clientSecret: `\${${envName}}` };
-          envSet = { name: envName, value: submitted };
+          await saveServerSecret(runtime, agentId, resolveAgentDir(config.agent)!, config.path, root, name, next, submitted, original);
           secretChange = "set";
-        } else if (submitted === undefined && stored !== undefined) secretChange = "removed";
-        const write = () => { servers[name] = next; writeRawConfig(config.path, root); };
-        if (envSet) await writeSecretThenConfig(agentId, resolveAgentDir(config.agent)!, envSet.name, envSet.value, write);
-        else write();
+        } else {
+          servers[name] = next;
+          writeRawConfig(config.path, root);
+          if (submitted === undefined && stored !== undefined) secretChange = "removed";
+        }
         if (secretChange === "removed") {
           const orphan = orphanedSecretVar(original, servers);
-          if (orphan) await dropSecretVar(agentId, orphan);
+          if (orphan) await dropSecretVar(runtime, agentId, orphan);
         }
         await resetManagers(agentId);
         audit({ ...actor(c), action: "mcp.server.update", agentId, targetType: "mcp", targetId: name, scope: "team", changes: [{ field: "mcpServers", secret: "set" }, ...(secretChange ? [{ field: "oauth.clientSecret", secret: secretChange }] : [])] });
@@ -1530,7 +1367,3 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
 }
 
 export default createMcpExtension();
-
-export { parseMcpConfig, loadMcpConfigFile } from "./loader.js";
-export { McpClientManager } from "./client-manager.js";
-export { adaptMcpTools, getMcpExtensionToolName } from "./tool-adapter.js";
