@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli } from "../local-cli/process.js";
+import { probe, runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeSteerImage } from "../local-cli/runtime.js";
 import { defineToolExtension } from "../tool-extension.js";
-import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, probe, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
 
 const id = "opencode";

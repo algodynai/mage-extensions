@@ -150,19 +150,3 @@ export function respondToPermission(displayName: string, params: unknown, token?
   console.info(`${displayName} permission: ${details}`);
   return { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
 }
-
-export async function probe<T>(milliseconds: number, run: (signal: AbortSignal) => Promise<T>) {
-  const controller = new AbortController();
-  let timeout: NodeJS.Timeout | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timeout = setTimeout(() => {
-      controller.abort();
-      resolve(undefined);
-    }, milliseconds);
-  });
-  try {
-    return await Promise.race([run(controller.signal), deadline]);
-  } finally {
-    clearTimeout(timeout);
-  }
-}

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineToolExtension } from "../tool-extension.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli } from "../local-cli/process.js";
+import { probe, runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
 import { startAppServer } from "./app-server.js";
 import { runCodex, steerCodex } from "./run.js";
@@ -68,19 +68,11 @@ export function createCodexExtension() {
     },
     async listModels() {
       const defaults: RuntimeModel[] = [{ id: "default", label: "CLI default" }];
-      const controller = new AbortController();
-      let timeout: NodeJS.Timeout | undefined;
-      const deadline = new Promise<RuntimeModel[]>((resolve) => {
-        timeout = setTimeout(() => {
-          controller.abort();
-          resolve(defaults);
-        }, 5000);
-      });
-      const probe = async () => {
+      return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
-        if (!binary || controller.signal.aborted) return defaults;
+        if (!binary || signal.aborted) return defaults;
         const server = startAppServer(binary, {});
-        controller.signal.addEventListener("abort", server.terminate, { once: true });
+        signal.addEventListener("abort", server.terminate, { once: true });
         try {
           await server.initialize();
           const models = new Map(defaults.map((model) => [model.id, model]));
@@ -96,15 +88,10 @@ export function createCodexExtension() {
           } while (cursor);
           return [...models.values()];
         } finally {
-          controller.signal.removeEventListener("abort", server.terminate);
+          signal.removeEventListener("abort", server.terminate);
           await server.close();
         }
-      };
-      try {
-        return await Promise.race([probe().catch(() => defaults), deadline]);
-      } finally {
-        clearTimeout(timeout);
-      }
+      }).catch(() => defaults) ?? defaults;
     },
     async run(params) {
       const { abortSignal } = params;

@@ -114,3 +114,19 @@ export async function runCli(binary: CliBinary, args: string[], options: CliOpti
   }
   return { code, errorCode, stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), aborted: signal?.aborted === true };
 }
+
+export async function probe<T>(milliseconds: number, run: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  let timeout: NodeJS.Timeout | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timeout = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, milliseconds);
+  });
+  try {
+    return await Promise.race([run(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}

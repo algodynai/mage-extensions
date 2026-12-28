@@ -6,7 +6,7 @@ import { z } from "zod";
 import { defineToolExtension } from "../tool-extension.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
-import { runCli, type CliInput } from "../local-cli/process.js";
+import { probe, runCli, type CliInput } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
 import { ClaudeTurn } from "./events.js";
 
@@ -109,22 +109,16 @@ export function createClaudeCodeExtension() {
       };
     },
     async listModels() {
+      // Stops the CLI as soon as it has answered.
       const controller = new AbortController();
-      let timeout: NodeJS.Timeout | undefined;
-      const deadline = new Promise<RuntimeModel[]>((resolve) => {
-        timeout = setTimeout(() => {
-          controller.abort();
-          resolve(fallbackModels);
-        }, 5000);
-      });
-      const probe = async () => {
+      return await probe(5000, async (deadline) => {
         const binary = await resolveBinary(readPath());
-        if (!binary || controller.signal.aborted) return fallbackModels;
+        if (!binary || deadline.aborted) return fallbackModels;
         const requestId = randomUUID();
         let models: RuntimeModel[] | undefined;
         let input: CliInput | undefined;
         await runCli(binary, ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], {
-          signal: controller.signal,
+          signal: AbortSignal.any([deadline, controller.signal]),
           onInput(stdin) {
             input = stdin;
             stdin.write(JSON.stringify({
@@ -148,12 +142,7 @@ export function createClaudeCodeExtension() {
           },
         });
         return models ? [{ id: "default", label: "CLI default" }, ...models] : fallbackModels;
-      };
-      try {
-        return await Promise.race([probe().catch(() => fallbackModels), deadline]);
-      } finally {
-        clearTimeout(timeout);
-      }
+      }).catch(() => fallbackModels) ?? fallbackModels;
     },
     async run(params) {
       if (params.abortSignal.aborted) return { text: "", aborted: true };
