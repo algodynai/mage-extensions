@@ -1,8 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { z } from "zod";
-import { acpPrompt, AcpError, AcpExited, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpPrompt, AcpError, AcpExited, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli } from "../local-cli/process.js";
@@ -19,7 +16,6 @@ const signedOut = `Grok is not signed in: run \`${loginCommand}\` on this machin
 const hasApiKey = (key: string | undefined) => Boolean(key?.trim());
 const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
-const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const tokens = z.number().finite().optional().catch(undefined);
 const promptSchema = z.object({
   stopReason: z.string(),
@@ -165,24 +161,13 @@ export function createGrokExtension() {
       return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "mage-grok-models-"));
-        try {
-          signal.throwIfAborted();
-          const acp = startAcp(binary, { ...processOptions, cwd });
-          signal.addEventListener("abort", acp.terminate, { once: true });
-          try {
-            const models = initializeSchema.safeParse(await acp.initialize()).data?._meta.modelState.availableModels;
-            return models ? [
-              { id: "default", label: "CLI default" },
-              ...models.map(({ modelId, name }) => ({ id: modelId, label: name })),
-            ] : [];
-          } finally {
-            await acp.close();
-            signal.removeEventListener("abort", acp.terminate);
-          }
-        } finally {
-          await rm(cwd, { recursive: true, force: true });
-        }
+        return withAcpProbe(binary, { id, ...processOptions }, signal, async (acp) => {
+          const models = initializeSchema.safeParse(await acp.initialize()).data?._meta.modelState.availableModels;
+          return models ? [
+            { id: "default", label: "CLI default" },
+            ...models.map(({ modelId, name }) => ({ id: modelId, label: name })),
+          ] : [];
+        });
       }).catch(() => undefined) ?? [];
     },
     async run(params) {
@@ -222,15 +207,7 @@ export function createGrokExtension() {
       let diagnostics: Awaited<ReturnType<typeof acp.close>>;
       let failure: { error: unknown } | undefined;
       let promptSessionId: string | undefined;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const stop = () => {
-        if (!promptSessionId) {
-          acp.terminate();
-          return;
-        }
-        acp.notify("session/cancel", { sessionId: promptSessionId });
-        cancelDeadline = setTimeout(acp.terminate, 3000);
-      };
+      const stop = () => acp.cancel(promptSessionId);
       abortSignal.addEventListener("abort", stop, { once: true });
       if (abortSignal.aborted) stop();
       try {
@@ -286,7 +263,6 @@ export function createGrokExtension() {
         failure = { error };
       } finally {
         abortSignal.removeEventListener("abort", stop);
-        clearTimeout(cancelDeadline);
         diagnostics = await acp.close();
         if (abortSignal.aborted) stopReason ??= "cancelled";
         if (promptSessionId && (abortSignal.aborted || stopReason === "cancelled" || failure)) {

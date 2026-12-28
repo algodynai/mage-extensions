@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { z } from "zod";
-import { acpPrompt, AcpError, AcpExited, choices, configOption, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpPrompt, AcpError, AcpExited, choices, configOption, listSessionModels, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
 import { configuredBinary, findBinary } from "../local-cli/binary.js";
 import { redact, UserFacingError } from "../local-cli/errors.js";
@@ -18,7 +18,6 @@ const loginCommand = "agy acp --login";
 const acpArgs = ["acp", "--disable-telemetry"];
 const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
-const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
 type ExtensionConfig = { extensions?: Record<string, unknown> };
 /** The first `agy` that understands `-p /usage`; older ones would send it to the model as a prompt. */
@@ -120,27 +119,8 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "mage-antigravity-models-"));
-        try {
-          signal.throwIfAborted();
-          const client = startAcp(binary, { cwd, args: acpArgs });
-          signal.addEventListener("abort", client.terminate, { once: true });
-          try {
-            await client.initialize();
-            const response = await client.request("session/new", { cwd, mcpServers: [] });
-            const { sessionId } = newSessionSchema.parse(response);
-            await client.request("session/close", { sessionId }).catch(() => undefined);
-            return [
-              { id: "default", label: "CLI default" },
-              ...choices(response, "model").map(({ value, name }) => ({ id: value, label: name })),
-            ];
-          } finally {
-            await client.close();
-            signal.removeEventListener("abort", client.terminate);
-          }
-        } finally {
-          await rm(cwd, { recursive: true, force: true });
-        }
+        return withAcpProbe(binary, { id, args: acpArgs }, signal,
+          (client, cwd) => listSessionModels(client, cwd, "session/close"));
       }).catch(() => undefined) ?? [];
     },
     async run(params) {
@@ -175,15 +155,7 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
           ? respondToPermission(displayName, data, mcp?.token, params.env) : undefined,
       });
       let promptSessionId: string | undefined;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const stop = () => {
-        if (!promptSessionId) {
-          client.terminate();
-          return;
-        }
-        client.notify("session/cancel", { sessionId: promptSessionId });
-        cancelDeadline = setTimeout(client.terminate, 3000);
-      };
+      const stop = () => client.cancel(promptSessionId);
       abortSignal.addEventListener("abort", stop, { once: true });
       let stopReason: string | undefined;
       let modelUsed = "default";
@@ -247,7 +219,6 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
         failure = { error };
       } finally {
         abortSignal.removeEventListener("abort", stop);
-        clearTimeout(cancelDeadline);
         diagnostics = await client.close();
       }
       const aborted = abortSignal.aborted || stopReason === "cancelled";

@@ -7,7 +7,7 @@ import { redact, UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeSteerImage } from "../local-cli/runtime.js";
 import { defineToolExtension } from "../tool-extension.js";
-import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
+import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, listSessionModels, newSessionSchema, redactDiagnostic, respondToPermission, startAcp, withAcpProbe } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
 import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
 
@@ -16,7 +16,6 @@ const displayName = "OpenCode";
 const loginCommand = "opencode auth login";
 const configSchema = z.object({ path: z.string().optional() });
 const sessionMetaSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
-const newSessionSchema = z.object({ sessionId: z.string().min(1) });
 const promptSchema = z.object({ stopReason: z.string() });
 const initializeSchema = acpImageCapabilitiesSchema.extend({
   _meta: z.object({ steering: z.object({ supported: z.boolean().optional() }).optional() }).optional(),
@@ -99,27 +98,8 @@ export function createOpenCodeExtension() {
       return await probe(5000, async (signal) => {
         const binary = await resolveBinary(readPath());
         if (!binary || signal.aborted) return [];
-        const cwd = await mkdtemp(join(tmpdir(), "mage-opencode-models-"));
-        try {
-          signal.throwIfAborted();
-          const acp = startAcp(binary, { cwd, args: ["acp"] });
-          signal.addEventListener("abort", acp.terminate, { once: true });
-          try {
-            await acp.initialize();
-            const response = await acp.request("session/new", { cwd, mcpServers: [] });
-            const { sessionId } = newSessionSchema.parse(response);
-            await acp.request("session/delete", { sessionId }).catch(() => undefined);
-            return [
-              { id: "default", label: "CLI default" },
-              ...choices(response, "model").map(({ value, name }) => ({ id: value, label: name })),
-            ];
-          } finally {
-            await acp.close();
-            signal.removeEventListener("abort", acp.terminate);
-          }
-        } finally {
-          await rm(cwd, { recursive: true, force: true });
-        }
+        return withAcpProbe(binary, { id, args: ["acp"] }, signal,
+          (client, cwd) => listSessionModels(client, cwd, "session/delete"));
       }).catch(() => undefined) ?? [];
     },
     async run(params) {
@@ -149,16 +129,7 @@ export function createOpenCodeExtension() {
       let failure: { error: unknown } | undefined;
       let promptSessionId: string | undefined;
       let stopReason: string | undefined;
-      let cancelDeadline: NodeJS.Timeout | undefined;
-      const stop = () => {
-        if (!acp) return;
-        if (!promptSessionId) {
-          acp.terminate();
-          return;
-        }
-        acp.notify("session/cancel", { sessionId: promptSessionId });
-        cancelDeadline = setTimeout(acp.terminate, 3000);
-      };
+      const stop = () => acp?.cancel(promptSessionId);
       const model = params.model?.model ?? params.agent.model?.model ?? "default";
       let modelUsed = model;
       try {
@@ -252,7 +223,6 @@ export function createOpenCodeExtension() {
       } finally {
         activeTurns.delete(handle);
         abortSignal.removeEventListener("abort", stop);
-        clearTimeout(cancelDeadline);
         try {
           diagnostics = await acp?.close();
         } finally {
