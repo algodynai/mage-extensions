@@ -69,7 +69,7 @@ multi-user mode, only a superadmin on the selected gateway can use the catalog.
 An ordinary admin cannot use it. Use the symlink method for manual installs and
 development.
 
-Build and symlink (or copy) individual built extension directories into `$MAGE_HOME/extensions` (`~/.mage/extensions` by default), or set `extensionsPath` in `mage.json`. `pnpm build` generates the ignored `dist/` tree and copies each available slice icon into its built directory; edit `src/`, not `dist/`.
+Build and symlink (or copy) individual built extension directories into `$MAGE_HOME/extensions` (`~/.mage/extensions` by default), or set `extensionsPath` in `mage.json`. `pnpm build` generates the ignored `dist/` tree and copies each available slice icon into its built directory. It also writes `manifest.json` there, with the version from `src/<folder>/extension.json`, so that Mage can show the version of a manual install; edit `src/`, not `dist/`.
 
 ```bash
 pnpm install
