@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { HistoryEvent, ModelUsage, RuntimeRunParams } from "./runtime.js";
+import type { ModelUsage, RuntimeRunParams } from "./runtime.js";
+import type { UntimedHistoryEvent } from "./turn.js";
 
 const updateSchema = z.object({
   update: z.object({
@@ -17,7 +18,6 @@ const updateSchema = z.object({
 const textSchema = z.object({ type: z.literal("text"), text: z.string() });
 const toolContentSchema = z.array(z.object({ content: z.unknown() }).passthrough());
 type Update = z.infer<typeof updateSchema>["update"];
-type UntimedHistoryEvent<T = HistoryEvent> = T extends HistoryEvent ? Omit<T, "timestamp"> : never;
 
 export class AcpTurn {
   private messageId?: string;

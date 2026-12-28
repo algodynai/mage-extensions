@@ -9,6 +9,7 @@ import type { AgentRuntime, RuntimeAgent, RuntimeSteerImage } from "../local-cli
 import { defineToolExtension } from "../tool-extension.js";
 import { acpImageCapabilitiesSchema, acpPrompt, AcpError, AcpExited, choices, configOption, redactDiagnostic, respondToPermission, startAcp } from "../local-cli/acp.js";
 import { AcpTurn } from "../local-cli/acp-events.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
 
 const id = "opencode";
 const displayName = "OpenCode";
@@ -135,15 +136,11 @@ export function createOpenCodeExtension() {
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
-      let input = params.message;
-      if (attachments.length) input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      if (params.nudge) input += `\n\n${params.nudge}`;
+      const input = formatTurnInput(params, attachments);
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
       const turn = new AcpTurn(params, (name) => !name.startsWith("mage_"));
-      turn.history({ type: "user", text: params.message, attachments: params.attachments });
-      turn.history({ type: "system_prompt", text });
-      if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      recordTurnStart(params, { text, renderedContext });
       const cwd = params.workspaceDir;
       const temporaryDir = await mkdtemp(join(tmpdir(), "mage-opencode-"));
       const handle = {};
@@ -273,9 +270,8 @@ export function createOpenCodeExtension() {
           throw new UserFacingError(`OpenCode needs a sign-in for this model: run \`${loginCommand}\`, or pick a free model`);
         }
         const message = error instanceof AcpExited ? undefined : error instanceof Error ? error.message : String(error);
-        const stderr = diagnostics?.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
-        const detail = message || stderr || diagnostics?.errorCode
-          || (diagnostics?.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
+        const stderr = stderrTail(diagnostics?.stderr ?? "");
+        const detail = message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`OpenCode failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
       return turn.reply();

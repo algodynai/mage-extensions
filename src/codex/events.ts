@@ -1,5 +1,6 @@
-import type { HistoryEvent, ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
 import { modelUsage } from "../local-cli/usage.js";
+import type { UntimedHistoryEvent } from "../local-cli/turn.js";
 
 type AgentMessage = { type: "agentMessage"; id: string; text: string; phase?: string | null };
 type TextBlock = { type: string; text?: string };
@@ -19,7 +20,6 @@ type Notification = {
   item?: AgentMessage | ToolItem;
   tokenUsage?: { last?: Record<string, unknown> | null } | null;
 };
-type HistoryData<T = HistoryEvent> = T extends HistoryEvent ? Omit<T, "timestamp"> : never;
 
 function textBlocks(blocks: TextBlock[] | null | undefined, type: string) {
   return blocks?.filter((block) => block.type === type).map((block) => block.text).join("\n") ?? "";
@@ -65,7 +65,7 @@ export class CodexEvents {
 
   constructor(private readonly params: RuntimeRunParams) {}
 
-  history(event: HistoryData) {
+  history(event: UntimedHistoryEvent) {
     this.params.onHistoryEvent({ ...event, timestamp: Date.now() });
   }
 

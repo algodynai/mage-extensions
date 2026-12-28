@@ -9,6 +9,7 @@ import { redact, UserFacingError } from "../local-cli/errors.js";
 import { probe, runCli, type CliInput } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeModel } from "../local-cli/runtime.js";
 import { ClaudeTurn } from "./events.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
 
 const id = "claude-code";
 const displayName = "Claude Code";
@@ -160,20 +161,8 @@ export function createClaudeCodeExtension() {
       const attachments = params.attachments?.length
         ? await params.host.normalizeAttachments(params.attachments)
         : [];
-      let input = params.message;
-      if (attachments.length) {
-        input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      }
-      if (params.nudge) input += `\n\n${params.nudge}`;
-      params.onHistoryEvent({
-        type: "user", text: params.message, attachments: params.attachments, timestamp: Date.now(),
-      });
-      params.onHistoryEvent({ type: "system_prompt", text, timestamp: Date.now() });
-      if (renderedContext !== undefined) {
-        params.onHistoryEvent({
-          type: "system_context", context: params.context, rendered: renderedContext, timestamp: Date.now(),
-        });
-      }
+      let input = formatTurnInput(params, attachments);
+      recordTurnStart(params, { text, renderedContext });
       const model = params.model?.model ?? params.agent.model.model;
       const args = [
         "--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -240,8 +229,8 @@ export function createClaudeCodeExtension() {
           if ([diagnostic, stderr].some((value) => value && signedOut.test(value))) {
             throw new UserFacingError(`Claude Code is not signed in: run \`${loginCommand}\` on this machine`);
           }
-          const detail = diagnostic || stderr.trim().split(/\r?\n/).slice(-5).join("\n")
-            || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
+          const detail = diagnostic || stderrTail(stderr)
+            || exitReason({ code, errorCode });
           throw new UserFacingError(`Claude Code failed: ${redact(mcp ? detail.replaceAll(mcp.token, "[REDACTED]") : detail, params.env)}`);
         }
         return reply;

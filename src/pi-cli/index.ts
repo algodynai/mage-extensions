@@ -11,6 +11,7 @@ import { runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent, RuntimeModel, RuntimeSteerImage } from "../local-cli/runtime.js";
 import { PiTurn } from "./events.js";
 import { PiRpcTurn } from "./rpc.js";
+import { formatTurnInput, recordTurnStart, exitReason } from "../local-cli/turn.js";
 
 const id = "pi-cli";
 const displayName = "Pi CLI";
@@ -103,18 +104,8 @@ export function createPiCliExtension() {
       const attachments = params.attachments?.length
         ? await params.host.normalizeAttachments(params.attachments)
         : [];
-      let input = params.message;
-      if (attachments.length) {
-        input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      }
-      if (params.nudge) input += `\n\n${params.nudge}`;
-      params.onHistoryEvent({ type: "user", text: params.message, attachments: params.attachments, timestamp: Date.now() });
-      params.onHistoryEvent({ type: "system_prompt", text, timestamp: Date.now() });
-      if (renderedContext !== undefined) {
-        params.onHistoryEvent({
-          type: "system_context", context: params.context, rendered: renderedContext, timestamp: Date.now(),
-        });
-      }
+      const input = formatTurnInput(params, attachments);
+      recordTurnStart(params, { text, renderedContext });
       const args = ["--mode", "rpc", "--session-id", sessionId];
       const { provider, model } = params.model ?? params.agent.model;
       // The model picker saves this runtime's id as the provider and Pi's `<provider>/<model>` as the model.
@@ -162,7 +153,7 @@ export function createPiCliExtension() {
         const lines = stripVTControlCharacters(stderr).replace(newSessionWarning, "").split(/\r?\n/)
           .map((line) => line.trim()).filter(Boolean);
         const detail = diagnostic || lines.slice(-5).join("\n")
-          || errorCode || (code === null ? "process terminated" : `exit code ${code}`);
+          || exitReason({ code, errorCode });
         throw new UserFacingError(`Pi CLI failed: ${redact(detail, params.env)}`);
       }
       if (savedSession && result.stderr.includes(`No project session found with id '${sessionId}';`)) {

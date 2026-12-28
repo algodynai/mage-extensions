@@ -4,6 +4,7 @@ import type { CliBinary } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeImage, RuntimeRunParams } from "../local-cli/runtime.js";
 import { AppServerExited, startAppServer } from "./app-server.js";
 import { CodexEvents } from "./events.js";
+import { formatTurnInput, recordTurnStart, stderrTail } from "../local-cli/turn.js";
 
 const id = "codex";
 const sessionSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
@@ -63,17 +64,9 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     : [];
   const mcp = await params.host.mcp?.();
   if (abortSignal.aborted) return { text: "", aborted: true };
-  let input = params.message;
-  if (attachments.length) {
-    input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-  }
-  if (params.nudge) input += `\n\n${params.nudge}`;
+  const input = formatTurnInput(params, attachments);
   const events = new CodexEvents(params);
-  events.history({ type: "user", text: params.message, attachments: params.attachments });
-  events.history({ type: "system_prompt", text });
-  if (renderedContext !== undefined) {
-    events.history({ type: "system_context", context: params.context, rendered: renderedContext });
-  }
+  recordTurnStart(params, { text, renderedContext });
   const handle = {};
   let outcome: TurnStatus | undefined;
   let complete: (status: TurnStatus) => void = () => {};
@@ -195,7 +188,7 @@ export async function runCodex(binary: CliBinary, params: RuntimeRunParams) {
     const error = failed?.error;
     if (error instanceof UserFacingError) throw error;
     if (isUnauthorized(outcome?.error)) throw signedOutError();
-    const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
+    const stderr = stderrTail(diagnostics.stderr);
     const detail = outcome?.error?.message
       || (error && !(error instanceof AppServerExited) ? (error instanceof Error ? error.message : String(error)) : "")
       || stderr || diagnostics.errorCode || (stopReason === "failed" ? "turn failed" : "app-server exited before the turn completed");

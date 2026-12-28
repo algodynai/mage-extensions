@@ -10,6 +10,7 @@ import type { AgentRuntime, ModelUsage, RuntimeAgent } from "../local-cli/runtim
 import { modelUsage } from "../local-cli/usage.js";
 import { defineToolExtension } from "../tool-extension.js";
 import { GrokTurn } from "./events.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
 
 const id = "grok";
 const displayName = "Grok";
@@ -198,16 +199,12 @@ export function createGrokExtension() {
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
-      let input = params.message;
-      if (attachments.length) input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      if (params.nudge) input += `\n\n${params.nudge}`;
+      const input = formatTurnInput(params, attachments);
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
       const cwd = params.workspaceDir;
       const turn = new GrokTurn(params);
-      turn.history({ type: "user", text: params.message, attachments: params.attachments });
-      turn.history({ type: "system_prompt", text });
-      if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      recordTurnStart(params, { text, renderedContext });
       const env: NodeJS.ProcessEnv = { ...params.env, ...processOptions.env };
       const apiKey = Object.hasOwn(env, "XAI_API_KEY") ? env.XAI_API_KEY : (binary.env ?? process.env).XAI_API_KEY;
       const acp = startAcp(binary, {
@@ -305,7 +302,7 @@ export function createGrokExtension() {
         if (error instanceof AcpError && error.code === -32000 && (openingSession || /authentication required/i.test(error.message))) {
           throw new UserFacingError(signedOut);
         }
-        const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
+        const stderr = stderrTail(diagnostics.stderr);
         if (error instanceof AcpError && (authFailureData.safeParse(error.data).success
           || credentialsExpired.test(error.message) || credentialsExpired.test(stderr))) {
           throw new UserFacingError(signedOut);
@@ -313,8 +310,7 @@ export function createGrokExtension() {
         const message = error instanceof AcpExited ? undefined : error instanceof AcpError ? acpCause(error)
           : error instanceof Error ? error.message : String(error);
         const generic = error instanceof AcpError && message === error.message && /^internal error$/i.test(message);
-        const details = (generic ? stderr : message) || message || stderr || diagnostics.errorCode
-          || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
+        const details = (generic ? stderr : message) || message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`Grok failed: ${redactDiagnostic(details, mcp?.token, params.env)}`);
       }
       return turn.reply();

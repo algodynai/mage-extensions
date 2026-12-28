@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { HistoryEvent, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { RuntimeRunParams } from "../local-cli/runtime.js";
+import type { UntimedHistoryEvent } from "../local-cli/turn.js";
 
 const updateSchema = z.object({
   sessionUpdate: z.string(),
@@ -19,7 +20,6 @@ const textSchema = z.object({ type: z.literal("text"), text: z.string() });
 const toolContentSchema = z.array(z.object({ content: z.unknown() }).passthrough());
 const mcpInputSchema = z.object({ tool_name: z.string() });
 type Update = z.infer<typeof updateSchema>;
-type UntimedHistoryEvent<T = HistoryEvent> = T extends HistoryEvent ? Omit<T, "timestamp"> : never;
 
 export class GrokTurn {
   private contextTokens?: number;

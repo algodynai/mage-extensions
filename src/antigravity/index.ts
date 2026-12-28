@@ -10,6 +10,7 @@ import { probe, runCli } from "../local-cli/process.js";
 import type { AgentRuntime, RuntimeAgent } from "../local-cli/runtime.js";
 import { defineToolExtension } from "../tool-extension.js";
 import { parseUsage } from "./usage.js";
+import { formatTurnInput, recordTurnStart, stderrTail, exitReason } from "../local-cli/turn.js";
 
 const id = "antigravity";
 const displayName = "Antigravity";
@@ -156,16 +157,12 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
       const { text, renderedContext } = await params.host.systemPrompt();
       const saved = sessionMetaSchema.safeParse(await params.host.sessionMeta.read("cliSession")).data;
       const attachments = params.attachments?.length ? await params.host.normalizeAttachments(params.attachments) : [];
-      let input = params.message;
-      if (attachments.length) input += "\n\nAttached files:\n" + attachments.map(({ path }) => `- ${path}`).join("\n");
-      if (params.nudge) input += `\n\n${params.nudge}`;
+      const input = formatTurnInput(params, attachments);
       const mcp = await params.host.mcp?.();
       if (abortSignal.aborted) return { text: "", aborted: true };
       // The gateway's MCP bridge emits the Mage tool activity and views.
       const turn = new AcpTurn(params, (name) => !name.startsWith("mcp_mage_"));
-      turn.history({ type: "user", text: params.message, attachments: params.attachments });
-      turn.history({ type: "system_prompt", text });
-      if (renderedContext !== undefined) turn.history({ type: "system_context", context: params.context, rendered: renderedContext });
+      recordTurnStart(params, { text, renderedContext });
       if (abortSignal.aborted) return { text: "", aborted: true };
       const cwd = params.workspaceDir;
       const client = startAcp(binary, {
@@ -264,9 +261,8 @@ export function createAntigravityExtension(options: { usageDeadlineMs?: number }
           throw new UserFacingError(`Antigravity is not signed in: run \`${loginCommand}\` on this machine, or set GEMINI_API_KEY`);
         }
         const message = error instanceof AcpExited ? undefined : error instanceof Error ? error.message : String(error);
-        const stderr = diagnostics.stderr.trim().split(/\r?\n/).slice(-5).join("\n");
-        const detail = message || stderr || diagnostics.errorCode
-          || (diagnostics.code == null ? "process terminated" : `exit code ${diagnostics.code}`);
+        const stderr = stderrTail(diagnostics.stderr);
+        const detail = message || stderr || exitReason(diagnostics);
         throw new UserFacingError(`Antigravity failed: ${redactDiagnostic(detail, mcp?.token, params.env)}`);
       }
       return reply;
