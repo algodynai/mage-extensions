@@ -1,5 +1,5 @@
 {
-  "version": "0.3.2",
+  "version": "0.3.3",
   "tagline": "Connect to Model Context Protocol servers",
   "category": "developer",
   "minMage": "0.11.0"

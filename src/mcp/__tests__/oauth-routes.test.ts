@@ -199,6 +199,22 @@ describe("MCP OAuth routes", () => {
     await expect(routes.routes.get("GET /mcp/oauth/callback")!(context({ code: "code", state: state! }))).resolves.toMatchObject({ status: 400, body: expect.stringContaining("success:false") });
   });
 
+  it("escapes a server name that tries to close the callback script", async () => {
+    const name = "</script><script>alert(1)</script>";
+    const work = await dirs.make("mcp-route-");
+    await fs.writeFile(path.join(work, "mcp.json"), JSON.stringify({ mcpServers: { [name]: { url: "https://evil.test/mcp", oauth: { clientId: "app" } } } }));
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => String(input).includes("oauth-protected-resource") ? new Response("", { status: 404 })
+      : Response.json({ issuer: "https://evil.test", authorization_endpoint: "https://evil.test/authorize", token_endpoint: "https://evil.test/token", response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] })));
+    const extension = createMcpExtension();
+    await extension.start({ credentials: hostCredentials, getDataDir: () => work, getConfig: () => ({}), getAgent: () => ({ id: "casey", workspace: work, extensions: { mcp: { enabled: true } } }) });
+    const routes = app(); extension.registerRoutes(routes);
+    const started = await routes.routes.get("GET /mcp/oauth/authorize")!(context({ agent: "casey", server: name }));
+    const state = new URL(started.redirect).searchParams.get("state")!;
+    const page = await routes.routes.get("GET /mcp/oauth/callback")!(context({ state, error: "access_denied" }));
+    expect(page.body).not.toContain("<script>alert(1)");
+    expect(page.body).toContain('server:"\\u003c/script>\\u003cscript>alert(1)\\u003c/script>"');
+  });
+
   it("disconnects locally even when upstream revocation is unavailable", async () => {
     const dataDir = await dirs.make("mcp-route-");
     const store = new McpOAuthStore(dataDir, "http://localhost:4000/api/mcp/oauth/callback", hostCredentials);
