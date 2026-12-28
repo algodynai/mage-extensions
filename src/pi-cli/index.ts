@@ -28,8 +28,11 @@ export function createPiCliExtension() {
     displayName,
     command: "pi",
     description: "Run an agent on the Pi CLI installed on this device",
-    // An agent path wins even when it is blank.
-    readPath: (local, global) => local === undefined ? global : local,
+    // An agent path wins even when it is blank; the global config is read either way.
+    readPath: (local, readGlobal) => {
+      const global = readGlobal();
+      return local === undefined ? global : local;
+    },
   }, (cli) => ({
     capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
     async steer(handle, message, images?: RuntimeSteerImage[]) {

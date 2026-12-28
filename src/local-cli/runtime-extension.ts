@@ -8,8 +8,9 @@ const configSchema = z.object({ path: z.string().optional() });
 type ExtensionConfig = { extensions?: Record<string, unknown> };
 
 /** A blank agent path falls back to the global one, and a blank global path means "search PATH". */
-function pickPath(local: unknown, global: unknown) {
+function pickPath(local: unknown, readGlobal: () => unknown) {
   if (local !== undefined && (typeof local !== "string" || local.trim())) return local;
+  const global = readGlobal();
   return typeof global === "string" && !global.trim() ? undefined : global;
 }
 
@@ -22,11 +23,11 @@ export function defineCliRuntime<Runtime extends CliRuntime>(
     displayName: string;
     command: string;
     description: string;
-    readPath?(local: unknown, global: unknown): unknown;
+    readPath?(local: unknown, readGlobal: () => unknown): unknown;
   },
   build: (cli: {
     /** The CLI of the global config; `undefined` when it is not installed. */
-    findCli(): ReturnType<typeof findBinary>;
+    findCli(): ReturnType<typeof findBinary> | undefined;
     /** The CLI for this turn; `undefined` when the turn was aborted; throws when it is not installed. */
     requireBinary(params: RuntimeRunParams): ReturnType<typeof findBinary>;
   }) => Runtime,
@@ -34,8 +35,9 @@ export function defineCliRuntime<Runtime extends CliRuntime>(
   let host: { getConfig(): ExtensionConfig } | undefined;
   const pathOf = (extensions: Record<string, unknown> | undefined) =>
     (extensions?.[id] as { path?: unknown } | undefined)?.path;
-  const readPath = (agent?: RuntimeAgent) => choosePath(pathOf(agent?.extensions), pathOf(host?.getConfig().extensions));
-  const resolveBinary = async (path: unknown) =>
+  const readPath = (agent?: RuntimeAgent) => choosePath(pathOf(agent?.extensions), () => pathOf(host?.getConfig().extensions));
+  // Not async: another promise layer would delay the abort check after the lookup.
+  const resolveBinary = (path: unknown) =>
     path === undefined || typeof path === "string" ? findBinary(command, path) : undefined;
   const runtime = {
     id,
