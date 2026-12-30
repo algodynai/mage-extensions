@@ -29,7 +29,8 @@ type AgentLike = {
 
 type RouteContext = {
   get?(name: string): unknown;
-  req: { query(name: string): string | undefined; json?(): Promise<unknown> };
+  req: { query(name: string): string | undefined; json?(): Promise<unknown>; header?(name: string): string | undefined };
+  header?(name: string, value: string): void;
   json(body: unknown, status?: number): unknown;
   text(body: string, status?: number): unknown;
   html(body: string, status?: number): unknown;
@@ -1201,13 +1202,19 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       if (!userId(c) && multiUserEnabled()) return c.text("Authentication required", 401);
       const scope = requestedScope(c);
       const returnTo = returnPath(c.req.query("returnTo"));
+      const jsonStart = c.req.header?.("Accept") === "application/json";
       if (!scope) {
-        if (c.req.query("scope")) return c.text("Invalid credential scope", 400);
+        if (jsonStart || c.req.query("scope")) return c.text("Invalid credential scope", 400);
         const base = `/api/mcp/oauth/authorize?agent=${encodeURIComponent(agent)}&server=${encodeURIComponent(server.name)}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`;
         return c.html(`<!doctype html><title>Connect MCP</title><h1>Who can use this connection?</h1><a href="${base}&scope=personal">Just me</a>${canConfigureTeam(c) ? ` <a href="${base}&scope=team">Whole team</a>` : ""}`);
       }
       if (scope.type === "team" && !canConfigureTeam(c)) return c.text("Team connections are unavailable", 403);
-      try { return c.redirect((await oauth.begin(agent, server.name, server.url, server.oauth, scope, undefined, actor(c), returnTo)).authorizationUrl); }
+      try {
+        const { authorizationUrl } = await oauth.begin(agent, server.name, server.url, server.oauth, scope, undefined, actor(c), returnTo);
+        if (!jsonStart) return c.redirect(authorizationUrl);
+        c.header?.("Cache-Control", "no-store");
+        return c.json({ authorizationUrl });
+      }
       catch (error) { return c.text(error instanceof Error ? error.message : String(error), 400); }
     });
     app.get("/mcp/oauth/callback", async (c) => {

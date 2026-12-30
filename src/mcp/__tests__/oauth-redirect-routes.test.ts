@@ -34,14 +34,18 @@ async function oauthRoutes(exchangeError?: string, name?: string) {
   await extension.start({ credentials: credentials(), getDataDir: () => work, getConfig: () => ({ branding: { name }, extensions: { multiUser: { enabled: true } } }), getAgent: () => ({ id: "casey", workspace: work }) });
   const app = routeApp();
   extension.registerRoutes(app);
-  return async (route: string, query: Record<string, string>, body?: unknown): Promise<Response> => app.routes.get(route)!({
+  return async (route: string, query: Record<string, string>, body?: unknown, requestHeaders: Record<string, string> = {}): Promise<Response> => {
+    const headers = new Headers();
+    return app.routes.get(route)!({
     get: routeContext(query, { user: { id: "user-a", role: "admin" } }, true).get,
-    req: { query: (key: string) => query[key], json: async () => body },
-    json: (value: unknown) => Response.json(value),
+    req: { query: (key: string) => query[key], json: async () => body, header: (key: string) => requestHeaders[key] },
+    header: (key: string, value: string) => headers.set(key, value),
+    json: (value: unknown) => Response.json(value, { headers }),
     text: (value: string, status = 200) => new Response(value, { status }),
     html: (value: string, status = 200) => new Response(value, { status }),
     redirect: (url: string) => new Response(null, { status: 302, headers: { Location: url } }),
   });
+  };
 }
 
 describe("MCP OAuth return redirects", () => {
@@ -130,6 +134,40 @@ describe("MCP OAuth return redirects", () => {
     expect(callback.status).toBe(200);
     const { document } = new JSDOM(await callback.text()).window;
     expect(document.body.textContent).toContain(`You can close this window and return to ${name}.`);
+  });
+
+  it("answers a JSON start with the provider address, which no cache may keep", async () => {
+    const request = await oauthRoutes();
+    const start = await request("GET /mcp/oauth/authorize", { agent: "casey", server: "calendar", scope: "personal" }, undefined, { Accept: "application/json" });
+    expect(start.status).toBe(200);
+    expect(start.headers.get("Cache-Control")).toBe("no-store");
+    expect(start.headers.get("Location")).toBeNull();
+    const body = await start.json() as { authorizationUrl: string };
+    expect(Object.keys(body)).toEqual(["authorizationUrl"]);
+    expect(body.authorizationUrl).toMatch(/^https:\/\/auth\.test\/authorize\?state=.+/);
+    const state = new URL(body.authorizationUrl).searchParams.get("state")!;
+    expect((await request("GET /mcp/oauth/callback", { code: "code", state })).status).toBe(200);
+  });
+
+  it("refuses a JSON start without a scope instead of showing the scope page", async () => {
+    const request = await oauthRoutes();
+    const start = await request("GET /mcp/oauth/authorize", { agent: "casey", server: "calendar" }, undefined, { Accept: "application/json" });
+    expect(start.status).toBe(400);
+    expect(await start.text()).toBe("Invalid credential scope");
+  });
+
+  it("keeps the refusal of an unknown server for a JSON start", async () => {
+    const request = await oauthRoutes();
+    const start = await request("GET /mcp/oauth/authorize", { agent: "casey", server: "nope", scope: "personal" }, undefined, { Accept: "application/json" });
+    expect(start.status).toBe(404);
+    expect(await start.text()).toBe("Unknown OAuth MCP server");
+  });
+
+  it("redirects for any other Accept value", async () => {
+    const request = await oauthRoutes();
+    const start = await request("GET /mcp/oauth/authorize", { agent: "casey", server: "calendar", scope: "personal" }, undefined, { Accept: "text/html,application/json" });
+    expect(start.status).toBe(302);
+    expect(start.headers.get("Location")).toContain("https://auth.test/authorize?state=");
   });
 
   it("keeps expired and missing flows on the popup error page", async () => {
