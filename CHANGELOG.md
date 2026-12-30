@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- MCP: the "Connected" sign-in window closes itself also when the provider page cut the link to the app (`Cross-Origin-Opener-Policy`).
 - MCP: escape `<` inside the OAuth callback inline script, pick up rotated static OAuth `clientSecret` values on token refresh, authenticate confidential OAuth clients per RFC 7009 (HTTPS-only, no redirects, RFC 6749 Basic encoding) when disconnecting, lock per-agent cleanup during shared catalog removal, and evict expired pending OAuth flows on `begin()` and `cancel()`.
 - Local CLIs: add a bounded post-settlement deadline for pending Pi CLI steer/clear RPC replies so settled turns cannot hang, treat blank `extensions.pi-cli.path` as unset like the other five CLIs, and persist the "previous session was not found" recovery notice in returned replies across all six CLIs.
 - Return Firecrawl target-site failures as HTTP 422 immediately, with upstream error details (ALG-703).
