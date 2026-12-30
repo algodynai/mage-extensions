@@ -2,7 +2,7 @@ import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { JSDOM } from "jsdom";
+import { JSDOM, VirtualConsole } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { credentials } from "./credentials.js";
@@ -171,6 +171,28 @@ describe("adding a server without dynamic client registration", () => {
     expect(status.servers).toEqual([expect.objectContaining({ name: "slack", url: SERVER, state: "connected" })]);
     expect(t.record).toHaveBeenCalledWith(expect.objectContaining({ action: "mcp.server.add", targetId: "slack" }));
     expect(JSON.stringify([started, done, list, status, t.record.mock.calls])).not.toContain(SECRET);
+    await t.cleanup();
+  });
+
+  it.each([
+    ["closes itself after success", { code: "code" }, 1],
+    ["stays open after a failure", { error: "access_denied" }, 0],
+  ])("the callback page without an opener %s", async (_name, answer, closes) => {
+    fakeProvider();
+    const t = await setup();
+    const started = await add(t, { oauth: { clientId: "cid-1" } });
+    const done = await t.call("GET /mcp/oauth/callback", { state: stateOf(started.authorizationUrl), ...answer });
+    const close = vi.fn();
+    const errors: unknown[] = [];
+    const virtualConsole = new VirtualConsole().on("jsdomError", (error) => errors.push(error));
+    const page = new JSDOM((done as { body: string }).body, {
+      runScripts: "dangerously", virtualConsole,
+      beforeParse(window) { vi.spyOn(window, "close").mockImplementation(close); },
+    });
+    expect(close).toHaveBeenCalledTimes(closes);
+    expect(errors).toEqual([]);
+    vi.mocked(page.window.close).mockRestore();
+    page.window.close();
     await t.cleanup();
   });
 
