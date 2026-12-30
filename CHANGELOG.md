@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- MCP 0.3.5: `GET /mcp/oauth/authorize` with `Accept: application/json` answers with the provider URL, so that the desktop app can open the sign-in in the default browser (ALG-1257).
+
 ### Fixed
 
 - MCP: the "Connected" sign-in window closes itself also when the provider page cut the link to the app (`Cross-Origin-Opener-Policy`).
