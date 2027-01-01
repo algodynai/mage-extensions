@@ -1,5 +1,5 @@
 import type { ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
-import { modelUsage } from "../local-cli/usage.js";
+import { modelUsage, modelWindow } from "../local-cli/usage.js";
 import type { UntimedHistoryEvent } from "../local-cli/turn.js";
 
 type AgentMessage = { type: "agentMessage"; id: string; text: string; phase?: string | null };
@@ -18,7 +18,7 @@ type Notification = {
   delta?: string;
   summaryIndex?: number;
   item?: AgentMessage | ToolItem;
-  tokenUsage?: { last?: Record<string, unknown> | null } | null;
+  tokenUsage?: { last?: Record<string, unknown> | null; modelContextWindow?: number | null } | null;
 };
 
 function textBlocks(blocks: TextBlock[] | null | undefined, type: string) {
@@ -61,6 +61,7 @@ export class CodexEvents {
   private latest?: AgentMessage;
   private final?: AgentMessage;
   private lastUsage?: ModelUsage;
+  private lastWindow: ReturnType<typeof modelWindow> = {};
   private readonly summaries = new Map<string, number>();
 
   constructor(private readonly params: RuntimeRunParams) {}
@@ -80,6 +81,7 @@ export class CodexEvents {
         input: Math.max(input - cached, 0), output: last?.outputTokens, cacheRead: cached, cacheWrite: last?.cacheWriteInputTokens,
       }) : undefined;
       this.lastUsage = usage;
+      this.lastWindow = modelWindow(tokenUsage?.modelContextWindow);
       return;
     }
     if (method === "item/agentMessage/delta" && itemId && delta) {
@@ -106,6 +108,8 @@ export class CodexEvents {
   }
 
   usage() { return this.lastUsage; }
+
+  window() { return this.lastWindow; }
 
   reply() {
     return { text: (this.final ?? this.latest)?.text ?? this.streamed.get(this.lastStreamed ?? "") ?? "" };

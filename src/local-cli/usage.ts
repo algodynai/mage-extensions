@@ -16,3 +16,10 @@ export function modelUsage(tokens: { input: unknown; output: unknown; cacheRead?
   if (input + cacheRead + cacheWrite === 0) return undefined;
   return { input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite };
 }
+
+/** The model window for a `meta` event. A field that is not a positive integer is left out. */
+export function modelWindow(contextWindow: unknown, maxOutputTokens?: unknown): { contextWindow?: number; maxOutputTokens?: number } {
+  const positive = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0;
+  if (!positive(contextWindow)) return {};
+  return { contextWindow, ...(positive(maxOutputTokens) && { maxOutputTokens }) };
+}

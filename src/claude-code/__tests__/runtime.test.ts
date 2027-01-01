@@ -685,3 +685,26 @@ test.each([
     }
   }
 });
+
+const usageEntry = (contextWindow: number, maxOutputTokens: number) => ({ inputTokens: 2, outputTokens: 4, contextWindow, maxOutputTokens });
+
+test.each([
+  {
+    name: "the window and max output of the main model, not of a subagent",
+    modelUsage: { "claude-helper-1": usageEntry(200_000, 32_000), "claude-main-1": usageEntry(1_000_000, 128_000) },
+    reported: { contextWindow: 1_000_000, maxOutputTokens: 128_000 },
+  },
+  { name: "no window when no entry is the main model", modelUsage: { "claude-helper-1": usageEntry(200_000, 32_000) }, reported: {} },
+  { name: "no window when the fields are unusable", modelUsage: { "claude-main-1": { contextWindow: 0, maxOutputTokens: "many" } }, reported: {} },
+])("reports $name", async ({ modelUsage, reported }) => {
+  await fakeClaude(`
+emit({ type: "system", subtype: "init", model: "claude-main-1" });
+emit({ type: "system", subtype: "init", model: "claude-helper-1", parent_tool_use_id: "subagent" });
+emit({ type: "assistant", message: { id: "answer", content: [{ type: "text", text: "Done." }] } });
+emit({ type: "result", subtype: "success", result: "Done.", modelUsage: ${JSON.stringify(modelUsage)} });
+`);
+  const { runtime, params, history } = await setup();
+  expect(await runtime.run(params)).toEqual({ text: "Done." });
+  const meta = history.find(({ type }) => type === "meta");
+  expect({ ...meta }).toEqual({ type: "meta", provider: "claude-code", model: "claude-main-1", timestamp: expect.any(Number), stopReason: undefined, usage: undefined, ...reported });
+});
