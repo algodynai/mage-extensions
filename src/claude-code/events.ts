@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { environmentCredentials, redact } from "../local-cli/errors.js";
 import type { ModelUsage, RuntimeMcp, RuntimeRunParams } from "../local-cli/runtime.js";
-import { modelUsage } from "../local-cli/usage.js";
+import { modelUsage, modelWindow } from "../local-cli/usage.js";
 
 const mageToolPrefix = "mcp__mage__";
 
@@ -48,6 +48,7 @@ const output = z.object({
   errors: z.array(z.string()).optional(),
   is_error: z.boolean().optional(),
   is_api_error_message: z.boolean().optional(),
+  modelUsage: z.record(z.string(), z.object({ contextWindow: z.unknown(), maxOutputTokens: z.unknown() })).optional().catch(undefined),
 });
 
 function resultText(value: unknown): string {
@@ -71,6 +72,7 @@ export class ClaudeTurn {
   private receivedResult = false;
   private apiError?: string;
   private lastUsage?: ModelUsage;
+  private window: ReturnType<typeof modelWindow> = {};
   failure?: string;
   hasContent = false;
   private readonly tools = new Map<string, { name: string; bridgeName?: string; parentToolCallId?: string }>();
@@ -226,7 +228,7 @@ export class ClaudeTurn {
     }
     const parent = event.parent_tool_use_id || null;
     const main = parent === null;
-    if (event.type === "system" && event.subtype === "init") this.model = event.model;
+    if (main && event.type === "system" && event.subtype === "init") this.model = event.model;
     // Claude's assistant events can be block snapshots, not message boundaries.
     if (event.type === "stream_event" && (
       event.event?.type === "message_start" || event.event?.type === "message_stop"
@@ -335,6 +337,9 @@ export class ClaudeTurn {
     if (event.type === "result") {
       this.endAllText();
       this.receivedResult = true;
+      // Subagents have their own entries, so take only the one of the session's main model.
+      const entry = this.model === undefined ? undefined : event.modelUsage?.[this.model];
+      this.window = modelWindow(entry?.contextWindow, entry?.maxOutputTokens);
       this.stopReason = event.stop_reason ?? this.stopReason;
       if (event.is_error || event.subtype?.startsWith("error_")) {
         this.failure = event.result || event.errors?.join("\n") || this.apiError || "";
@@ -349,7 +354,7 @@ export class ClaudeTurn {
     if (!this.receivedResult) return;
     this.params.onHistoryEvent({
       type: "meta", provider: "claude-code", model: this.model, stopReason: this.stopReason,
-      usage: this.lastUsage, timestamp: Date.now(),
+      usage: this.lastUsage, ...this.window, timestamp: Date.now(),
     });
     this.params.onHistoryEvent({ type: "turn_end", timestamp: Date.now() });
   }

@@ -80,7 +80,7 @@ export type HistoryEvent = { timestamp: number } & (
   | { type: "system_context"; context: unknown; rendered: string }
   | ({ type: "tool_call"; args: unknown; view?: ToolView } & ToolIdentity)
   | ({ type: "tool_result" } & ToolResult)
-  | { type: "meta"; provider: string; model?: string; stopReason?: string; usage?: ModelUsage }
+  | { type: "meta"; provider: string; model?: string; stopReason?: string; usage?: ModelUsage; contextWindow?: number; maxOutputTokens?: number }
   | { type: "turn_end" }
 );
 

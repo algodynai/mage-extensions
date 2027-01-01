@@ -557,3 +557,15 @@ test.each([
     type: "user", timestamp: expect.any(Number), text: "Use the synthetic file tool.", attachments: undefined,
   });
 });
+
+test.each([
+  { modelContextWindow: 258_400, reported: { contextWindow: 258_400 } },
+  { modelContextWindow: null, reported: {} },
+])("reports the context window $modelContextWindow of the thread", async ({ modelContextWindow, reported }) => {
+  const update = tokenUsage({ inputTokens: 1000, cachedInputTokens: 800, outputTokens: 10 }, 1010);
+  update.params.tokenUsage.modelContextWindow = modelContextWindow as number;
+  const { runtime, params, history } = await setup({ events: [update] });
+  await runtime.run(params);
+  const [meta] = history.filter(({ type }) => type === "meta");
+  expect(Object.fromEntries(Object.entries(meta!).filter(([key]) => key === "contextWindow" || key === "maxOutputTokens"))).toEqual(reported);
+});
