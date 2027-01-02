@@ -419,7 +419,7 @@ export class McpOAuthStore {
     return pending && !flowExpired(pending) ? pending : undefined;
   }
 
-  async finish(state: string, code: string, onConnected?: (flow: PendingOAuthFlow) => void): Promise<PendingOAuthFlow> {
+  async finish(state: string, code: string, onConnected?: (flow: PendingOAuthFlow) => void): Promise<PendingOAuthFlow & { account?: string }> {
     const pending = this.cancel(state);
     if (!pending) throw new Error("OAuth state is invalid or expired");
     try {
@@ -432,7 +432,7 @@ export class McpOAuthStore {
       onConnected?.(pending);
       this.failures.delete(this.failureKey(pending.agent, pending.url, pending.scope));
       await pending.onComplete?.(pending.server);
-      return pending;
+      return { ...pending, account };
     } catch (error) {
       this.recordFailure(pending, classifyFailure(error));
       throw new McpOAuthFlowError(error, pending);

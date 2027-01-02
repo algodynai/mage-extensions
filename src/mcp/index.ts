@@ -15,6 +15,7 @@ import { withTimeout } from "./timeout.js";
 import { createIconResolver, dataIcon, inlineIcon, knownServer, normalizeServerIcon, siteLabel } from "./icon.js";
 import { buildOAuthClientMetadata } from "./client-metadata.js";
 import { oauthClientName, platformName, type BrandingConfig } from "./branding.js";
+import { returnPage } from "./return-page.js";
 import { McpOAuthStore, McpOAuthFlowError, OAuthClientRequiredError, hasProtectedResourceAuthServers, type ScopedCredentials, type CredentialScope, type AuditActor, type PendingOAuthFlow } from "./oauth.js";
 import { defineToolExtension, McpAppsError, type McpAppsContext, type McpApps } from "../tool-extension.js";
 
@@ -145,10 +146,6 @@ const baseExtension = defineToolExtension({
 function sameServerUrl(a: string, b: URL): boolean {
   const normalize = (url: URL) => `${url.origin}${url.pathname.replace(/\/+$/, "")}${url.search}`;
   try { return normalize(new URL(a)) === normalize(b); } catch { return false; }
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
 type McpRuntimeConfig = BrandingConfig & { agents?: Array<{ id: string }>; extensions?: Record<string, unknown>; env?: Record<string, string>; server?: { baseUrl?: string } };
@@ -408,18 +405,19 @@ export function createMcpExtension(clientFactory?: McpClientFactory) {
     return JSON.stringify(value).replace(/</g, "\\u003c");
   }
 
-  function html(server: string, success: boolean, message: string): string {
-    const title = success ? "Connected" : "Connection failed";
-    const name = escapeHtml(platformName(runtime?.getConfig()));
-    return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
-<style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f8f9fa}
-.card{max-width:420px;padding:32px;border-radius:12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.12);text-align:center}
-h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{color:#3c4043;margin:0}</style></head>
-<body><div class="card"><h1>${title}</h1><p>${escapeHtml(message)}</p>
-<p style="margin-top:16px;color:#5f6368;font-size:13px">You can close this window and return to ${name}.</p></div><script>if(window.opener){window.opener.postMessage({type:"mage-oauth",extension:"mcp",server:${scriptString(server)},success:${success}},"*");}${success ? "window.close();" : ""}</script>`;
+  function resultPage(server: string, success: boolean, message: string): string {
+    const branding = runtime?.getConfig();
+    return returnPage({
+      branding,
+      icon: success ? "ok" : "bad",
+      heading: success ? "Connected" : "Connection failed",
+      message,
+      note: `You can close this window and return to ${platformName(branding)}.`,
+      script: `if(window.opener){window.opener.postMessage({type:"mage-oauth",extension:"mcp",server:${scriptString(server)},success:${success}},"*");}${success ? "window.close();" : ""}`,
+    });
   }
 
-  function oauthResult(c: RouteContext, flow: PendingOAuthFlow | undefined, success: boolean, message: string): unknown {
+  function oauthResult(c: RouteContext, flow: PendingOAuthFlow | undefined, success: boolean, message: string, pageMessage = message): unknown {
     if (flow?.returnTo) {
       const url = new URL(flow.returnTo, "https://mage.invalid");
       url.searchParams.set("oauth", success ? "connected" : "error");
@@ -427,7 +425,7 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       if (!success) url.searchParams.set("oauth_error", message);
       return c.redirect(`${url.pathname}${url.search}${url.hash}`);
     }
-    return c.html(html(flow?.server ?? "", success, message), success ? 200 : 400);
+    return c.html(resultPage(flow?.server ?? "", success, pageMessage), success ? 200 : 400);
   }
 
   async function isOAuthServer(agent: string, server: Extract<McpServerConfig, { type: "http" }>, requesterUserId?: string, allowProbe = true, signal?: AbortSignal): Promise<boolean> {
@@ -1206,7 +1204,15 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       if (!scope) {
         if (jsonStart || c.req.query("scope")) return c.text("Invalid credential scope", 400);
         const base = `/api/mcp/oauth/authorize?agent=${encodeURIComponent(agent)}&server=${encodeURIComponent(server.name)}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`;
-        return c.html(`<!doctype html><title>Connect MCP</title><h1>Who can use this connection?</h1><a href="${base}&scope=personal">Just me</a>${canConfigureTeam(c) ? ` <a href="${base}&scope=team">Whole team</a>` : ""}`);
+        const merged = mergedForAgent(runtime!.getAgent(agent)!, runtime!.getConfig())!;
+        const { title } = await serverCard(agent, server, userId(c), merged.shared.has(server.name) ? { enabled: true } : undefined, "fast");
+        return c.html(returnPage({
+          branding: runtime!.getConfig(),
+          heading: "Who is this connection for?",
+          ...(userId(c) ? {} : { note: `Sign in with a ${platformName(runtime!.getConfig())} user account to connect just for yourself.` }),
+          message: `You’re connecting ${title ?? server.name.charAt(0).toUpperCase() + server.name.slice(1)}.`,
+          choices: [...(userId(c) ? [{ label: "Just me", href: `${base}&scope=personal` }] : []), ...(canConfigureTeam(c) ? [{ label: "Whole team", href: `${base}&scope=team` }] : [])],
+        }));
       }
       if (scope.type === "team" && !canConfigureTeam(c)) return c.text("Team connections are unavailable", 403);
       try {
@@ -1221,13 +1227,13 @@ h1{color:${success ? "#137333" : "#c5221f"};font-size:20px;margin:0 0 12px}p{col
       const code = c.req.query("code"); const state = c.req.query("state"); const error = c.req.query("error");
       if (!code || !state || !oauth || error) {
         const flow = state ? oauth?.fail(state, error) : undefined;
-        return oauthResult(c, flow, false, error ? `OAuth connection failed: ${error}` : "OAuth connection failed");
+        return oauthResult(c, flow, false, error ? `OAuth connection failed: ${error}` : "OAuth connection failed", error ? `The provider returned an error: ${error}` : undefined);
       }
       try {
         const flow = await oauth.finish(state, code, (connected) => audit({ ...(connected.actor ?? actor(c)), action: "mcp.connect", agentId: connected.agent, targetType: "mcp", targetId: connected.server, scope: connected.scope.type, changes: [{ field: "credentials", secret: "set" }] }));
         oauthServers.add(`${flow.agent}:${flow.server}`);
         await resetManagers(flow.agent);
-        return oauthResult(c, flow, true, "MCP server connected");
+        return oauthResult(c, flow, true, flow.account ? `Connected as ${flow.account}.` : "MCP server connected.");
       }
       catch (error) { return oauthResult(c, error instanceof McpOAuthFlowError ? error.flow : undefined, false, error instanceof Error ? error.message : "OAuth connection failed"); }
     });
