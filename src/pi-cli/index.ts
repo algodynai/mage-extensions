@@ -19,7 +19,25 @@ const signedOut = /no api key found|\/login|invalid (api key|bearer)|authenticat
 const sessionSchema = z.object({ runtime: z.literal(id), id: z.string().min(1) });
 const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const probeTimeout = 5000;
+const unconnectedError = z.object({
+  type: z.literal("extension_error"),
+  event: z.literal("register_mcp_server"),
+  // Other extensions of the user can fail the same way for their own servers.
+  error: z.string().startsWith('MCP server "mage" '),
+});
 const newSessionWarning = /Warning: No project session found with id '[^'\r\n]*'; creating a new session with that id\./g;
+
+/** A Pi extension that registers the MCP endpoint of the turn. Pi expands the token from its environment. */
+function mageExtension(url: string) {
+  const server = {
+    url,
+    headers: { Authorization: "Bearer ${MAGE_MCP_TOKEN}" },
+    exposure: "direct",
+    // Seconds. Pi's default of 60 stops sync Mage workers. The gateway ends calls when the turn stops.
+    timeout: 86400,
+  };
+  return `export default function (pi) {\n  pi.registerMcpServer?.("mage", ${JSON.stringify(server)});\n}\n`;
+}
 
 export function createPiCliExtension() {
   const activeTurns = new WeakMap<object, PiRpcTurn>();
@@ -73,6 +91,8 @@ export function createPiCliExtension() {
         ? await params.host.normalizeAttachments(params.attachments)
         : [];
       const input = formatTurnInput(params, attachments);
+      const mcp = await params.host.mcp?.();
+      if (params.abortSignal.aborted) return { text: "", aborted: true };
       recordTurnStart(params, { text, renderedContext });
       const args = ["--mode", "rpc", "--session-id", sessionId];
       const { provider, model } = params.model ?? params.agent.model;
@@ -82,24 +102,38 @@ export function createPiCliExtension() {
       if (model && model !== "default") args.push("--model", piProvider ? `${piProvider}/${model}` : model);
       if (params.thinkLevel && thinkingLevels.has(params.thinkLevel)) args.push("--thinking", params.thinkLevel);
 
-      const turn = new PiTurn(params);
+      const turn = new PiTurn(params, mcp?.token);
       const handle = {};
       const rpc = new PiRpcTurn(() => {
         activeTurns.set(handle, rpc);
         params.onSessionHandle?.(handle);
       }, params.abortSignal);
       const dir = await mkdtemp(join(tmpdir(), "mage-pi-"));
+      const hideToken = (value: string) => mcp?.token ? value.replaceAll(mcp.token, "[REDACTED]") : value;
+      let mcpUnconnected = false;
       let result: Awaited<ReturnType<typeof runCli>>;
       try {
         const file = join(dir, "prompt.txt");
         await writeFile(file, text, { mode: 0o600 });
         if (!savedSession) await params.host.sessionMeta.write("cliSession", { runtime: id, id: sessionId });
+        if (mcp) {
+          const extension = join(dir, "mage-mcp.js");
+          await writeFile(extension, mageExtension(mcp.url), { mode: 0o600 });
+          // Pi matches full names: the Mage tool `mcp__mage__subagent` stays on.
+          args.push("-e", extension, "--exclude-tools", "subagent,subagent_*");
+        }
         result = await runCli(binary, [...args, "--append-system-prompt", file], {
-          cwd: params.workspaceDir, env: params.env, signal: params.abortSignal,
+          cwd: params.workspaceDir,
+          env: mcp ? { ...params.env, MAGE_MCP_TOKEN: mcp.token } : params.env,
+          signal: params.abortSignal,
           onInput: (stdin) => rpc.start(stdin, input, params.images),
           onLine(line) {
             let event: unknown;
-            try { event = JSON.parse(line); } catch { return; }
+            try { event = JSON.parse(hideToken(line)); } catch { return; }
+            if (mcp && !mcpUnconnected && unconnectedError.safeParse(event).success) {
+              mcpUnconnected = true;
+              console.warn("Pi CLI did not connect the Mage tools: its built-in MCP support is off or replaced");
+            }
             rpc.accept(event);
             turn.accept(event);
           },
@@ -122,13 +156,19 @@ export function createPiCliExtension() {
           .map((line) => line.trim()).filter(Boolean);
         const detail = diagnostic || lines.slice(-5).join("\n")
           || exitReason({ code, errorCode });
-        throw new UserFacingError(`Pi CLI failed: ${redact(detail, params.env)}`);
+        throw new UserFacingError(`Pi CLI failed: ${redact(hideToken(detail), params.env)}`);
       }
-      const reply = turn.text;
-      if (savedSession && result.stderr.includes(`No project session found with id '${sessionId}';`)) {
-        const note = `${reply ? "\n\n" : ""}_Note: the previous Pi session was not found; started a new one._`;
+      const notes: string[] = [];
+      const sessionLost = savedSession && result.stderr.includes(`No project session found with id '${sessionId}';`);
+      if (sessionLost) notes.push("_Note: the previous Pi session was not found; started a new one._");
+      if (mcpUnconnected && (!savedSession || sessionLost)) {
+        notes.push("_Note: Pi did not connect the Mage tools, because its built-in MCP support is off or replaced._");
+      }
+      let reply = turn.text;
+      if (notes.length) {
+        const note = `${reply ? "\n\n" : ""}${notes.join("\n\n")}`;
         params.onEvent({ type: "text", data: note });
-        return { text: reply + note };
+        reply += note;
       }
       return { text: reply };
     },

@@ -22,6 +22,7 @@
 
 ### Added
 
+- Pi CLI 0.1.9: Pi CLI agents get the Mage tools (`mcp__mage__<tool>`), and the subagent tools of `pi-subagents` are off in these runs, so that workers are Mage workers (ALG-1317).
 - `pnpm build` writes `dist/<folder>/manifest.json` with the extension version, so that Mage can show the version of a manual install (ALG-1123).
 - Publish Interview in the extension catalog, with an icon and Mage 0.30.0 as its minimum version (ALG-1124).
 - Forward inline images on normal Durable turns in Codex, OpenCode, Antigravity, Grok, Pi CLI, and Claude Code (ALG-960).

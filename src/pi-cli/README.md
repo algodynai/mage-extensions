@@ -2,7 +2,7 @@
 
 Run a Mage agent in its workspace with the Pi CLI installed on the gateway machine. Pi owns your login and refreshes OAuth credentials itself. Pi also loads its own settings, extensions, skills, MCP servers, and context files, with project-local resources governed by Pi's project trust policy.
 
-1. Install Pi on the gateway machine and sign in with `pi auth login <provider>`. The runtime was verified with Pi 1.8.0.
+1. Install Pi on the gateway machine and sign in with `pi auth login <provider>`. The runtime was verified with Pi 1.12.0. The Mage tools need Pi 1.0.4 or later.
 2. Install **Pi CLI** from **Admin → Extensions** on a gateway reporting `0.30.0-0` or later, including `0.30.0-dev`.
 3. Set `sdk: pi-cli` in the agent's `agent.yaml`.
 
@@ -27,6 +27,18 @@ Set `extensions.pi-cli.path` in `mage.json` to select an executable. A nonblank 
   }
 }
 ```
+
+## Mage tools
+
+On a gateway with an MCP endpoint, Pi lists the Mage tools directly as `mcp__mage__<tool>`, such as `mcp__mage__send_file`. This needs Pi 1.0.4 or later, because the runtime uses a pattern in `--exclude-tools`.
+
+The runtime turns off the Pi tools `subagent` and `subagent_*`, such as the tools of `pi-subagents`, so that the agent starts Mage workers. This also applies when Mage gives the agent no `subagent` tool. Your other Pi extensions, skills and MCP servers stay on, and Pi outside Mage does not change.
+
+If you replaced or turned off the built-in MCP support of Pi, the turn continues without the Mage tools. The gateway logs a warning. A new Pi session also ends its reply with this note:
+
+> _Note: Pi did not connect the Mage tools, because its built-in MCP support is off or replaced._
+
+If your Pi `mcp.json` already has a server named `mage`, Pi uses that server.
 
 ## Runs and permissions
 
