@@ -569,3 +569,7 @@ test.each([
   const [meta] = history.filter(({ type }) => type === "meta");
   expect(Object.fromEntries(Object.entries(meta!).filter(([key]) => key === "contextWindow" || key === "maxOutputTokens"))).toEqual(reported);
 });
+
+test("tells Mage that a resumed Codex thread keeps its first instructions", () => {
+  expect(createCodexExtension().getRuntimes()[0].capabilities.fixedInstructions).toBe(true);
+});

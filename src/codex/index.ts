@@ -20,7 +20,7 @@ export function createCodexExtension() {
     command: id,
     description: "Run an agent on the Codex CLI installed on this device",
   }, (cli) => ({
-    capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true },
+    capabilities: { queueWhileStreaming: false, steering: true, interrupt: false, toolEvents: true, fullHistory: true, fixedInstructions: true },
     steer: steerCodex,
     resolveDisplayModel: (agent) => ({ provider: id, model: agent.model?.model ?? "default" }),
     async status() {

@@ -114,6 +114,8 @@ export type AgentRuntime = {
   capabilities: {
     queueWhileStreaming: boolean;
     steering?: boolean;
+    /** A resumed native session keeps the instructions it started with. A change to them needs a new session. */
+    fixedInstructions?: boolean;
     interrupt: boolean;
     toolEvents: boolean;
     fullHistory: boolean;
