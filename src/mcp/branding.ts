@@ -1,4 +1,4 @@
-export type BrandingConfig = { branding?: { name?: string } };
+export type BrandingConfig = { branding?: { name?: string; logo?: string; icon?: string } };
 
 const DEFAULT_PLATFORM_NAME = "Mage";
 

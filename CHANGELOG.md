@@ -4,6 +4,7 @@
 
 ### Changed
 
+- MCP 0.3.6: the connection result page and the connection choice page use the Mage return page design, with your platform name and logo and the system theme. The result names the connected account, the choice page names the server, and "Just me" shows only for a signed-in user (ALG-1307).
 - Claude Code 0.1.12 and Codex 0.1.8: report the context window of the model to Mage (Claude Code also the max output), so that a large model renews its session later (ALG-1301).
 - MCP 0.3.5: `GET /mcp/oauth/authorize` with `Accept: application/json` answers with the provider URL, so that the desktop app can open the sign-in in the default browser (ALG-1257).
 

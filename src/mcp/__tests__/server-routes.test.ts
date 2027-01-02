@@ -1,3 +1,4 @@
+import { JSDOM } from "jsdom";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -396,7 +397,7 @@ describe("MCP server config routes", () => {
     expect(JSON.parse(await fs.readFile(path.join(dir, "mcp", "icons.json"), "utf8"))["calendarmcp.googleapis.com"]).toBe("data:image/gif;base64,R0lGODlh");
   });
 
-  it("renders a styled, escaped OAuth result page", async () => {
+  it("renders an escaped OAuth result page", async () => {
     const dir = await dirs.make("mcp-servers-");
     await fs.writeFile(path.join(dir, "mcp.json"), JSON.stringify({ mcpServers: {} }));
     const extension = createMcpExtension();
@@ -404,12 +405,11 @@ describe("MCP server config routes", () => {
     const routes = app(); extension.registerRoutes(routes);
     const page = await routes.routes.get("GET /mcp/oauth/callback")!(context({ state: "<b>bad</b>", code: "code" }));
     expect(page.status).toBe(400);
-    expect(page.value).toContain('class="card"');
-    expect(page.value).toContain("Connection failed");
+    expect(new JSDOM(page.value).window.document.querySelector("h1")?.textContent).toBe("Connection failed");
     expect(page.value).not.toContain("<b>");
     const denied = await routes.routes.get("GET /mcp/oauth/callback")!(context({ state: "s", error: "invalid_scope<b>" }));
     expect(denied.status).toBe(400);
-    expect(denied.value).toContain("OAuth connection failed: invalid_scope");
+    expect(denied.value).toContain("The provider returned an error: invalid_scope");
     expect(denied.value).not.toContain("<b>");
   });
 
