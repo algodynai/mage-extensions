@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ModelUsage, RuntimeRunParams } from "../local-cli/runtime.js";
+import type { ModelUsage, RuntimeRunParams, StreamEvent } from "../local-cli/runtime.js";
 import type { UntimedHistoryEvent } from "../local-cli/turn.js";
 
 const content = z.object({
@@ -54,10 +54,21 @@ export class PiTurn {
   private readonly streamed = new Set<number>();
   private settled = false;
 
-  constructor(private readonly params: RuntimeRunParams) {}
+  /** Stream ends that can be the start of the token. Line redaction cannot see a split token. */
+  private readonly held = { text: "", thinking: "" };
+
+  constructor(private readonly params: RuntimeRunParams, private readonly token?: string) {}
 
   get text() {
-    return this.partialText ?? this.lastText;
+    const text = this.partialText === undefined ? this.lastText : this.partialText + this.held.text;
+    // Text blocks join here, so a token split between them is whole again.
+    return this.token ? text.replaceAll(this.token, "[REDACTED]") : text;
+  }
+
+  /** The gateway sends the events of its own MCP calls, so only the history gets them here. */
+  private stream(event: StreamEvent & ({ toolName: string } | { name: string })) {
+    const name = "toolName" in event ? event.toolName : event.name;
+    if (!this.token || !name.startsWith("mcp__mage__")) this.params.onEvent(event);
   }
 
   private history(event: UntimedHistoryEvent) {
@@ -67,6 +78,32 @@ export class PiTurn {
   private emit(type: "text" | "thinking", data: string) {
     this.params.onEvent({ type, data });
     this.history({ type: type === "text" ? "assistant_text" : "assistant_thinking", text: data });
+  }
+
+  private delta(type: "text" | "thinking", delta: string) {
+    let data = this.held[type] + delta;
+    let keep = 0;
+    if (this.token) {
+      data = data.replaceAll(this.token, "[REDACTED]");
+      keep = Math.min(data.length, this.token.length - 1);
+      while (keep && !this.token.startsWith(data.slice(-keep))) keep--;
+    }
+    this.held[type] = data.slice(data.length - keep);
+    this.output(type, data.slice(0, data.length - keep));
+  }
+
+  private release() {
+    for (const type of ["thinking", "text"] as const) {
+      const data = this.held[type];
+      this.held[type] = "";
+      this.output(type, data);
+    }
+  }
+
+  private output(type: "text" | "thinking", data: string) {
+    if (!data) return;
+    if (type === "text") this.partialText = (this.partialText ?? "") + data;
+    this.emit(type, data);
   }
 
   accept(value: unknown) {
@@ -83,11 +120,11 @@ export class PiTurn {
         const { type, contentIndex, delta } = event.assistantMessageEvent;
         if (!delta) break;
         this.streamed.add(contentIndex);
-        if (type === "text_delta") this.partialText = (this.partialText ?? "") + delta;
-        this.emit(type === "text_delta" ? "text" : "thinking", delta);
+        this.delta(type === "text_delta" ? "text" : "thinking", delta);
         break;
       }
       case "message_end": {
+        this.release();
         const { content, provider, model, stopReason, errorMessage, usage } = event.message;
         this.failure = stopReason === "error" ? { message: errorMessage } : undefined;
         this.lastText = content.flatMap((block) => block.type === "text" ? block.text ?? [] : []).join("");
@@ -105,16 +142,16 @@ export class PiTurn {
       }
       case "tool_execution_start": {
         const { toolCallId: id, toolName: name, args } = event;
-        this.params.onEvent({ type: "tool_start", toolName: name });
-        this.params.onEvent({ type: "tool_call", id, name, arguments: args });
+        this.stream({ type: "tool_start", toolName: name });
+        this.stream({ type: "tool_call", id, name, arguments: args });
         this.history({ type: "tool_call", id, name, args });
         break;
       }
       case "tool_execution_end": {
         const { toolCallId: id, toolName: name, result, isError } = event;
         const content = result.content.flatMap((block) => block.text ?? []).join("\n");
-        this.params.onEvent({ type: "tool_end", toolName: name, isError });
-        this.params.onEvent({ type: "tool_result", id, name, content, isError });
+        this.stream({ type: "tool_end", toolName: name, isError });
+        this.stream({ type: "tool_result", id, name, content, isError });
         this.history({ type: "tool_result", id, name, content, isError });
         break;
       }

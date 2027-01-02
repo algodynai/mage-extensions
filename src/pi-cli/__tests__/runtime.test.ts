@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createPiCliExtension } from "../index.js";
 import { bluePng, redPng } from "../../__tests__/fixtures/inline-images.js";
@@ -651,3 +652,209 @@ test.each(["", "   "])("falls back from a blank agent path (%j) to the valid glo
   expect(runtime.validateAgentConfig(params.agent)).toEqual({ valid: true, errors: [] });
   expect(await runtime.run(params)).toEqual({ text: "Done." });
 });
+
+const mageUrl = "http://127.0.0.1:1234/mcp";
+const mageToken = "invented-turn-token";
+const withMcp = (params: RuntimeRunParams) => {
+  params.host.mcp = async () => ({ url: mageUrl, token: mageToken, resolveTool: () => undefined });
+};
+
+test("connects Pi to the Mage endpoint and turns off local subagent tools, on new and resumed sessions", async () => {
+  await fakePi(`
+const file = args[args.indexOf("-e") + 1];
+const source = fs.readFileSync(file, "utf8");
+fs.appendFileSync("launches.jsonl", JSON.stringify({
+  args, file, source, mode: fs.statSync(file).mode & 0o777, token: process.env.MAGE_MCP_TOKEN,
+}) + "\\n");
+reply("Done.");
+`);
+  const { runtime, params } = await setup();
+  withMcp(params);
+  await runtime.run(params);
+  await runtime.run(params);
+  const launches = (await readFile(join(dir, "launches.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+  expect(launches).toHaveLength(2);
+  for (const { args, file, source, mode, token } of launches) {
+    expect(args[args.indexOf("--exclude-tools") + 1]).toBe("subagent,subagent_*");
+    expect(args).toContain("-e");
+    expect(args).not.toEqual(expect.arrayContaining(["--no-extensions"]));
+    expect(args).not.toContain("--no-mcp");
+    expect(args).not.toContain("--tools");
+    expect(token).toBe(mageToken);
+    expect(args.join(" ")).not.toContain(mageToken);
+    expect(source).not.toContain(mageToken);
+    expect(mode).toBe(0o600);
+    await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+});
+
+test("the Pi extension registers the Mage server with direct tools and a long timeout", async () => {
+  await fakePi(`
+fs.copyFileSync(args[args.indexOf("-e") + 1], "registered.mjs");
+reply("Done.");
+`);
+  const { runtime, params } = await setup();
+  withMcp(params);
+  await runtime.run(params);
+  const { default: extension } = await import(pathToFileURL(join(dir, "registered.mjs")).href);
+  const registered: unknown[] = [];
+  extension({ registerMcpServer: (...call: unknown[]) => registered.push(call) });
+  expect(registered).toEqual([["mage", {
+    url: "http://127.0.0.1:1234/mcp",
+    headers: { Authorization: "Bearer ${MAGE_MCP_TOKEN}" },
+    exposure: "direct",
+    timeout: 86400,
+  }]]);
+  expect(() => extension({})).not.toThrow();
+});
+
+test("keeps Mage tool calls out of the stream and in the history", async () => {
+  await fakePi(`
+const call = (toolCallId, toolName, args, text, extra = {}) => {
+  emit({ type: "tool_execution_start", toolCallId, toolName, args, ...extra });
+  emit({ type: "tool_execution_end", toolCallId, toolName, result: { content: [{ type: "text", text }] }, isError: false, ...extra });
+};
+call("call-mage", "mcp__mage__subagent", { task: "Count the tulips." }, "Twelve.");
+call("call-bash", "bash", { command: "ls" }, "tulips.txt");
+call("call-nested", "mcp__mage__send_file", { path: "tulips.txt" }, "Sent.", { parentToolCallId: "call-codemode" });
+reply("Done.");
+`);
+  const { runtime, params, events, history } = await setup();
+  withMcp(params);
+  await runtime.run(params);
+  expect(events).toEqual([
+    { type: "tool_start", toolName: "bash" },
+    { type: "tool_call", id: "call-bash", name: "bash", arguments: { command: "ls" } },
+    { type: "tool_end", toolName: "bash", isError: false },
+    { type: "tool_result", id: "call-bash", name: "bash", content: "tulips.txt", isError: false },
+    { type: "text", data: "Done." },
+  ]);
+  expect(history.flatMap((event) => event.type === "tool_call" || event.type === "tool_result" ? [[event.type, event.name]] : [])).toEqual([
+    ["tool_call", "mcp__mage__subagent"], ["tool_result", "mcp__mage__subagent"],
+    ["tool_call", "bash"], ["tool_result", "bash"],
+    ["tool_call", "mcp__mage__send_file"], ["tool_result", "mcp__mage__send_file"],
+  ]);
+});
+
+const unconnected = "_Note: Pi did not connect the Mage tools, because its built-in MCP support is off or replaced._";
+
+test("notes that Pi did not connect the Mage tools on a new session only", async () => {
+  await fakePi(`
+emit({ type: "extension_error", extensionPath: "/tmp/invented/mage-mcp.js", event: "register_mcp_server",
+  error: 'MCP server "mage" is registered, but no loaded extension connects MCP servers; another extension may have replaced the built-in MCP support' });
+emit({ type: "extension_error", event: "register_mcp_server", error: 'MCP server "mage" is registered, but not connected' });
+reply("An answer.");
+`);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { runtime, params, events } = await setup();
+  withMcp(params);
+  expect(await runtime.run(params)).toEqual({ text: `An answer.\n\n${unconnected}` });
+  expect(events).toEqual([{ type: "text", data: "An answer." }, { type: "text", data: `\n\n${unconnected}` }]);
+  expect(warn).toHaveBeenCalledTimes(1);
+  events.length = 0;
+  expect(await runtime.run(params)).toEqual({ text: "An answer." });
+  expect(events).toEqual([{ type: "text", data: "An answer." }]);
+  expect(warn).toHaveBeenCalledTimes(2);
+  warn.mockRestore();
+});
+
+test("redacts the turn token in events, history and replies", async () => {
+  await fakePi(`
+const text = "Header was " + process.env.MAGE_MCP_TOKEN;
+emit({ type: "tool_execution_start", toolCallId: "call-env", toolName: "bash", args: { command: "env" } });
+emit({ type: "tool_execution_end", toolCallId: "call-env", toolName: "bash", result: { content: [{ type: "text", text }] }, isError: false });
+reply(text);
+`);
+  const { runtime, params, events, history } = await setup();
+  withMcp(params);
+  expect(await runtime.run(params)).toEqual({ text: "Header was [REDACTED]" });
+  expect(events).toContainEqual({ type: "tool_result", id: "call-env", name: "bash", content: "Header was [REDACTED]", isError: false });
+  expect(JSON.stringify([events, history])).not.toContain(mageToken);
+});
+
+test.each([
+  ["a Pi error message", `
+emit({ type: "message_end", message: { role: "assistant", provider: "fixture", model: "fixture-v1", content: [],
+  stopReason: "error", errorMessage: "Rejected " + process.env.MAGE_MCP_TOKEN } });
+`],
+  ["stderr", `
+console.error("Rejected " + process.env.MAGE_MCP_TOKEN);
+process.exitCode = 1;
+`],
+])("redacts the turn token in %s", async (_source, script) => {
+  await fakePi(script);
+  const { runtime, params } = await setup();
+  withMcp(params);
+  await expect(runtime.run(params)).rejects.toMatchObject({ message: "Pi CLI failed: Rejected [REDACTED]" });
+});
+
+test("returns an aborted result when the turn stops while the endpoint starts", async () => {
+  await fakePi('fs.writeFileSync("launched", ""); reply("Done.");');
+  const { runtime, params, history } = await setup();
+  const controller = new AbortController();
+  params.abortSignal = controller.signal;
+  params.host.mcp = async () => {
+    controller.abort();
+    return { url: mageUrl, token: mageToken, resolveTool: () => undefined };
+  };
+  expect(await runtime.run(params)).toEqual({ text: "", aborted: true });
+  expect(history).toEqual([]);
+  await expect(readFile(join(dir, "launched"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("redacts the turn token when Pi streams it in pieces", async () => {
+  await fakePi(`
+const token = process.env.MAGE_MCP_TOKEN;
+const delta = (type, contentIndex, text) => emit({ type: "message_update", assistantMessageEvent: { type, contentIndex, delta: text } });
+for (const piece of ["The value is ", token.slice(0, 6), token.slice(6, 11), token.slice(11) + " and in", "vented."]) {
+  delta("text_delta", 0, piece);
+}
+emit({ type: "message_end", message: { role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "stop",
+  content: [{ type: "text", text: "The value is " + token + " and invented." }] } });
+`);
+  const { runtime, params, events, history } = await setup();
+  withMcp(params);
+  const joined = (list: string[]) => list.join("");
+  expect(await runtime.run(params)).toEqual({ text: "The value is [REDACTED] and invented." });
+  expect(joined(events.flatMap((event) => event.type === "text" ? [event.data] : []))).toBe("The value is [REDACTED] and invented.");
+  expect(joined(history.flatMap((event) => event.type === "assistant_text" ? [event.text] : []))).toBe("The value is [REDACTED] and invented.");
+});
+
+test("streams the calls of a user's own mage server when Mage gives no endpoint", async () => {
+  await fakePi(`
+emit({ type: "tool_execution_start", toolCallId: "call-own", toolName: "mcp__mage__forecast", args: {} });
+reply("Done.");
+`);
+  const { runtime, params, events } = await setup();
+  await runtime.run(params);
+  expect(events).toContainEqual({ type: "tool_call", id: "call-own", name: "mcp__mage__forecast", arguments: {} });
+});
+
+test("redacts the turn token when Pi splits it between two text blocks", async () => {
+  await fakePi(`
+const token = process.env.MAGE_MCP_TOKEN;
+const blocks = [{ type: "text", text: token.slice(0, 9) }, { type: "thinking", thinking: "Next." }, { type: "text", text: token.slice(9) }];
+blocks.forEach((block, contentIndex) => emit({ type: "message_update", assistantMessageEvent: {
+  type: block.type + "_delta", contentIndex, delta: block.text ?? block.thinking,
+} }));
+emit({ type: "message_end", message: { role: "assistant", provider: "fixture", model: "fixture-v1", stopReason: "stop", content: blocks } });
+`);
+  const { runtime, params, events, history } = await setup();
+  withMcp(params);
+  expect(await runtime.run(params)).toEqual({ text: "[REDACTED]" });
+  expect(events.flatMap((event) => event.type === "text" ? [event.data] : []).join("")).toBe("[REDACTED]");
+  expect(history.flatMap((event) => event.type === "assistant_text" ? [event.text] : []).join("")).toBe("[REDACTED]");
+});
+
+test("keeps the whole partial reply on Stop when its end looks like the token", async () => {
+  await fakePi(`
+emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Sign in" } });
+lines.on("line", () => {});
+`);
+  const { runtime, params } = await setup();
+  withMcp(params);
+  const controller = new AbortController();
+  params.abortSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]);
+  params.onEvent = (event) => { if (event.type === "text") controller.abort(); };
+  expect(await runtime.run(params)).toEqual({ text: "Sign in", aborted: true });
+}, 9000);
